@@ -14,6 +14,10 @@ function App() {
   const [showModal, setShowModal] = useState(false)
   const [pairingData, setPairingData] = useState(null)
 
+  /* Modal Dispositivos de Confianza */
+  const [showTrustedModal, setShowTrustedModal] = useState(false)
+  const [trustedList, setTrustedList] = useState([])
+
   useEffect(() => {
     // Arrays de limpieza
     const cleanups = []
@@ -47,7 +51,8 @@ function App() {
       if (window.electron.onMusicPlay) {
         cleanups.push(window.electron.onMusicPlay((url) => {
           console.log('Reproduciendo:', url)
-          setMusicUrl(String(url).trim())
+          // Agregar timestamp para forzar re-render en repeat single
+          setMusicUrl(String(url).trim() + '#t=' + Date.now())
           setIsPlaying(true)
         }))
       }
@@ -74,12 +79,29 @@ function App() {
 
   }, [])
 
-  const handlePairResponse = (accept) => {
+  const handlePairResponse = (accept, trusted = false) => {
     if (pairingData) {
-      window.electron.pairResponse(pairingData.deviceId, accept)
+      window.electron.pairResponse(pairingData.deviceId, accept, trusted)
     }
     setShowModal(false)
     setPairingData(null)
+  }
+
+  // Cargar lista de dispositivos de confianza
+  const cargarDispositivosConfianza = async () => {
+    if (window.electron && window.electron.getTrustedDevices) {
+      const lista = await window.electron.getTrustedDevices()
+      setTrustedList(lista || [])
+      setShowTrustedModal(true)
+    }
+  }
+
+  // Eliminar un dispositivo de la lista
+  const eliminarDispositivoConfianza = async (name) => {
+    if (window.electron && window.electron.removeTrustedDevice) {
+      const lista = await window.electron.removeTrustedDevice(name)
+      setTrustedList(lista || [])
+    }
   }
 
   return (
@@ -134,8 +156,23 @@ function App() {
             <p className="status-hint">
               {status.includes('Conectado') 
                 ? 'Sistema listo para recibir comandos.' 
-                : 'Escanea el código QR o ingresa la IP en tu móvil.'}
+                : 'Escanea el codigo QR o ingresa la IP en tu movil.'}
             </p>
+
+            <button
+              className="download-app-btn"
+              onClick={() => window.open('https://drive.google.com/drive/folders/1O7bVjr0EmGZsUKWMAd-sUzAo4E-X0dwL?usp=sharing', '_blank')}
+            >
+              <span className="download-icon">&#11015;</span>
+              DESCARGAR APP MOVIL
+            </button>
+
+            <button
+              className="trusted-devices-btn"
+              onClick={cargarDispositivosConfianza}
+            >
+              &#9881; DISPOSITIVOS DE CONFIANZA
+            </button>
           </div>
         </div>
 
@@ -159,11 +196,47 @@ function App() {
       {showModal && pairingData && (
         <div className="modal-overlay">
           <div className="modal-content gamer-modal">
-            <h3 className="modal-title">¡SOLICITUD DE CONEXIÓN!</h3>
+            <h3 className="modal-title">SOLICITUD DE CONEXION</h3>
             <p className="modal-text">El dispositivo <strong>{pairingData.deviceName}</strong> intenta conectarse.</p>
-            <div className="modal-actions">
-              <button className="gamer-btn reject" onClick={() => handlePairResponse(false)}>Denegar</button>
-              <button className="gamer-btn accept" onClick={() => handlePairResponse(true)}>CONCEDER ACCESO</button>
+            <div className="modal-actions-col">
+              <button className="gamer-btn trust" onClick={() => handlePairResponse(true, true)}>CONFIAR SIEMPRE</button>
+              <button className="gamer-btn accept" onClick={() => handlePairResponse(true, false)}>CONCEDER UNA VEZ</button>
+              <button className="gamer-btn reject" onClick={() => handlePairResponse(false)}>DENEGAR</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Dispositivos de Confianza */}
+      {showTrustedModal && (
+        <div className="modal-overlay">
+          <div className="modal-content gamer-modal trusted-modal">
+            <h3 className="modal-title">DISPOSITIVOS DE CONFIANZA</h3>
+            {trustedList.length === 0 ? (
+              <p className="modal-text">No hay dispositivos guardados.</p>
+            ) : (
+              <ul className="trusted-list">
+                {trustedList.map((device, idx) => (
+                  <li key={idx} className="trusted-item">
+                    <div className="trusted-info">
+                      <span className="trusted-name">{device.name}</span>
+                      <span className="trusted-date">
+                        {device.date ? new Date(device.date).toLocaleDateString() : ''}
+                      </span>
+                    </div>
+                    <button
+                      className="trusted-remove-btn"
+                      onClick={() => eliminarDispositivoConfianza(device.name)}
+                      title="Eliminar de confianza"
+                    >
+                      &#10005;
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="modal-actions-col" style={{ marginTop: '15px' }}>
+              <button className="gamer-btn reject" onClick={() => setShowTrustedModal(false)}>CERRAR</button>
             </div>
           </div>
         </div>

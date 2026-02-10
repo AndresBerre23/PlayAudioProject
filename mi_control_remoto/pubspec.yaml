@@ -47,13 +47,9 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
-
-  # The "flutter_lints" package below contains a set of recommended lints to
-  # encourage good coding practices. The lint set provided by the package is
-  # activated in the `analysis_options.yaml` file located at the root of your
-  # package. See that file for information about deactivating specific lint
-  # rules and activating additional ones.
   flutter_lints: ^5.0.0
+  flutter_launcher_icons: ^0.14.3
+  flutter_native_splash: ^2.4.6
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
@@ -94,3 +90,21 @@ flutter:
   #
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/to/font-from-package
+
+# Configuracion del icono de la app
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/LogoSinTexto.PNG"
+  adaptive_icon_background: "#0F0F1A"
+  adaptive_icon_foreground: "assets/LogoSinTexto.PNG"
+
+# Configuracion del splash screen
+flutter_native_splash:
+  color: "#0F0F1A"
+  image: "assets/LogoSinTexto.PNG"
+  android: true
+  ios: true
+  android_12:
+    color: "#0F0F1A"
+    image: "assets/LogoSinTexto.PNG"

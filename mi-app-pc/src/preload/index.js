@@ -3,7 +3,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 contextBridge.exposeInMainWorld('electron', {
   process: { versions: process.versions },
   // Metodos para enviar al Main
-  pairResponse: (deviceId, accepted) => ipcRenderer.send('PAIR_RESPONSE', { deviceId, accepted }),
+  pairResponse: (deviceId, accepted, trusted = false) => ipcRenderer.send('PAIR_RESPONSE', { deviceId, accepted, trusted }),
   minimizeApp: () => ipcRenderer.send('MINIMIZE_APP'),
   toggleMaximizeApp: () => ipcRenderer.send('TOGGLE_MAXIMIZE_APP'),
   closeApp: () => ipcRenderer.send('CLOSE_APP'),
@@ -11,6 +11,9 @@ contextBridge.exposeInMainWorld('electron', {
   sendMusicProgress: (data) => ipcRenderer.send('MUSIC_PROGRESS', data),
   // Enviar evento de fin de cancion
   sendMusicEnded: () => ipcRenderer.send('MUSIC_ENDED'),
+  // Dispositivos de confianza
+  getTrustedDevices: () => ipcRenderer.invoke('GET_TRUSTED_DEVICES'),
+  removeTrustedDevice: (name) => ipcRenderer.invoke('REMOVE_TRUSTED_DEVICE', name),
 
   // Listeners desde Main
   onSetIp: (callback) => {

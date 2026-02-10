@@ -4,10 +4,10 @@ import 'package:googleapis/youtube/v3.dart';
 import 'package:flutter/foundation.dart';
 
 class YouTubeService {
-  // Scopes necesarios para leer actividad de YouTube
+  // Scopes: lectura + escritura para likes
   static final _googleSignIn = GoogleSignIn(
     scopes: [
-      YouTubeApi.youtubeReadonlyScope,
+      YouTubeApi.youtubeScope,
     ],
   );
 
@@ -150,6 +150,57 @@ class YouTubeService {
     } catch (e) {
       debugPrint('Error obteniendo recomendaciones: $e');
       return [];
+    }
+  }
+
+  // Dar like a un video
+  Future<bool> darLike(String videoId) async {
+    if (_youtubeApi == null) return false;
+    try {
+      await _youtubeApi!.videos.rate(videoId, 'like');
+      return true;
+    } catch (e) {
+      debugPrint('Error dando like: $e');
+      return false;
+    }
+  }
+
+  // Dar dislike a un video
+  Future<bool> darDislike(String videoId) async {
+    if (_youtubeApi == null) return false;
+    try {
+      await _youtubeApi!.videos.rate(videoId, 'dislike');
+      return true;
+    } catch (e) {
+      debugPrint('Error dando dislike: $e');
+      return false;
+    }
+  }
+
+  // Quitar valoracion de un video
+  Future<bool> quitarValoracion(String videoId) async {
+    if (_youtubeApi == null) return false;
+    try {
+      await _youtubeApi!.videos.rate(videoId, 'none');
+      return true;
+    } catch (e) {
+      debugPrint('Error quitando valoracion: $e');
+      return false;
+    }
+  }
+
+  // Obtener valoracion actual del usuario para un video
+  Future<String> obtenerValoracion(String videoId) async {
+    if (_youtubeApi == null) return 'none';
+    try {
+      final response = await _youtubeApi!.videos.getRating([videoId]);
+      if (response.items != null && response.items!.isNotEmpty) {
+        return response.items!.first.rating ?? 'none';
+      }
+      return 'none';
+    } catch (e) {
+      debugPrint('Error obteniendo valoracion: $e');
+      return 'none';
     }
   }
 }

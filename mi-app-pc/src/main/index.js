@@ -6,6 +6,7 @@ import { WebSocketServer } from 'ws'
 import loudness from 'loudness'
 import os from 'os'
 import dgram from 'dgram'
+import fs from 'fs'
 
 // Forzar autoplay sin interacción del usuario
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
@@ -131,6 +132,49 @@ setInterval(async () => {
   }
 }, 1000)
 
+// --- Dispositivos de Confianza ---
+let TRUSTED_FILE = ''
+
+function inicializarRutaConfianza() {
+  try {
+    TRUSTED_FILE = join(app.getPath('userData'), 'trusted_devices.json')
+    console.log('[TRUST] Ruta archivo confianza:', TRUSTED_FILE)
+  } catch (e) {
+    console.error('[TRUST] Error obteniendo ruta userData:', e)
+  }
+}
+
+function cargarDispositivosConfianza() {
+  if (!TRUSTED_FILE) {
+    console.log('[TRUST] Ruta no inicializada, intentando...')
+    inicializarRutaConfianza()
+  }
+  try {
+    if (fs.existsSync(TRUSTED_FILE)) {
+      const data = JSON.parse(fs.readFileSync(TRUSTED_FILE, 'utf-8'))
+      console.log('[TRUST] Dispositivos cargados:', JSON.stringify(data))
+      return data
+    } else {
+      console.log('[TRUST] Archivo no existe aun:', TRUSTED_FILE)
+    }
+  } catch (e) {
+    console.error('[TRUST] Error cargando:', e)
+  }
+  return []
+}
+
+function guardarDispositivosConfianza(lista) {
+  if (!TRUSTED_FILE) inicializarRutaConfianza()
+  try {
+    fs.writeFileSync(TRUSTED_FILE, JSON.stringify(lista, null, 2), 'utf-8')
+    console.log('[TRUST] Guardado exitosamente:', JSON.stringify(lista))
+  } catch (e) {
+    console.error('[TRUST] Error guardando:', e)
+  }
+}
+
+let trustedDevices = []
+
 // Manejo de Conexiones y Handshake
 let pendingPairRequests = new Map() // id -> ws
 
@@ -147,20 +191,43 @@ wss.on('connection', async (ws, req) => {
 
       // 1. Solicitud de Emparejamiento
       if (data.type === 'PAIR_REQUEST') {
+        const deviceName = data.deviceName || 'Dispositivo Desconocido'
+        console.log(`[TRUST] Verificando dispositivo: '${deviceName}'`)
+        console.log(`[TRUST] Lista actual:`, JSON.stringify(trustedDevices))
+        
+        // Verificar si es dispositivo de confianza
+        const esConfianza = trustedDevices.some(d => d.name === deviceName)
+        console.log(`[TRUST] Es de confianza: ${esConfianza}`)
+        if (esConfianza) {
+          console.log(`[WS] Dispositivo de confianza: ${deviceName}. Auto-aceptando.`)
+          ws.isPaired = true
+          ws.send(JSON.stringify({ type: 'PAIR_ACCEPTED' }))
+          if (mainWindow) {
+            mainWindow.webContents.send('CLIENT_CONNECTED')
+            // Actualizar estado en la UI
+            setImmediate(() => {
+              if (mainWindow && !mainWindow.isDestroyed()) {
+                mainWindow.webContents.send('SET_IP', getLocalIP())
+              }
+            })
+          }
+          return
+        }
+
         const deviceId = Math.random().toString(36).substring(7)
         console.log(`[WS] Solicitud de emparejamiento recibida. DeviceID generado: ${deviceId}`)
-        pendingPairRequests.set(deviceId, ws)
+        pendingPairRequests.set(deviceId, { ws, deviceName })
         
         if (mainWindow) {
           console.log('[WS] Enviando solicitud a UI...')
           mainWindow.webContents.send('PAIR_REQUEST_UI', { 
-            deviceName: data.deviceName || 'Dispositivo Desconocido',
+            deviceName: deviceName,
             deviceId: deviceId
           })
           if (mainWindow.isMinimized()) mainWindow.restore()
           mainWindow.focus()
         } else {
-          console.error('[WS] Error: mainWindow no está disponible para mostrar popup')
+          console.error('[WS] Error: mainWindow no esta disponible para mostrar popup')
         }
         return
       }
@@ -203,20 +270,30 @@ wss.on('connection', async (ws, req) => {
 })
 
 // IPC para responder al emparejamiento desde la UI
-ipcMain.on('PAIR_RESPONSE', (event, { deviceId, accepted }) => {
-  const ws = pendingPairRequests.get(deviceId)
-  if (ws && ws.readyState === 1) {
+ipcMain.on('PAIR_RESPONSE', (event, { deviceId, accepted, trusted }) => {
+  const pending = pendingPairRequests.get(deviceId)
+  if (pending && pending.ws && pending.ws.readyState === 1) {
     if (accepted) {
-      ws.isPaired = true
-      ws.send(JSON.stringify({ type: 'PAIR_ACCEPTED' }))
-      console.log(`Dispositivo ${deviceId} aceptado.`)
+      pending.ws.isPaired = true
+      pending.ws.send(JSON.stringify({ type: 'PAIR_ACCEPTED' }))
+      console.log(`Dispositivo ${deviceId} (${pending.deviceName}) aceptado.`)
+      
+      // Si es de confianza, guardar en la lista
+      if (trusted) {
+        const yaExiste = trustedDevices.some(d => d.name === pending.deviceName)
+        if (!yaExiste) {
+          trustedDevices.push({ name: pending.deviceName, date: new Date().toISOString() })
+          guardarDispositivosConfianza(trustedDevices)
+          console.log(`Dispositivo ${pending.deviceName} agregado como confianza.`)
+        }
+      }
       
       if (mainWindow) mainWindow.webContents.send('CLIENT_CONNECTED')
       setTimeout(() => mainWindow.minimize(), 2000)
 
     } else {
-      ws.send(JSON.stringify({ type: 'PAIR_REJECTED' }))
-      ws.close()
+      pending.ws.send(JSON.stringify({ type: 'PAIR_REJECTED' }))
+      pending.ws.close()
       console.log(`Dispositivo ${deviceId} rechazado.`)
     }
   }
@@ -231,6 +308,19 @@ ipcMain.on('MUSIC_PROGRESS', (event, data) => {
 // Fin de cancion: renderer -> main -> WebSocket al movil
 ipcMain.on('MUSIC_ENDED', () => {
   broadcast({ type: 'MUSIC_ENDED' })
+})
+
+// Obtener lista de dispositivos de confianza
+ipcMain.handle('GET_TRUSTED_DEVICES', () => {
+  return trustedDevices
+})
+
+// Eliminar un dispositivo de confianza por nombre
+ipcMain.handle('REMOVE_TRUSTED_DEVICE', (event, deviceName) => {
+  trustedDevices = trustedDevices.filter((d) => d.name !== deviceName)
+  guardarDispositivosConfianza(trustedDevices)
+  console.log(`[TRUST] Dispositivo eliminado: ${deviceName}`)
+  return trustedDevices
 })
 
 ipcMain.on('MINIMIZE_APP', () => {
@@ -253,6 +343,10 @@ ipcMain.on('CLOSE_APP', () => {
 
 app.whenReady().then(() => {
   electronApp.setAppUserModelId('com.electron')
+  // Inicializar ruta y cargar dispositivos de confianza
+  inicializarRutaConfianza()
+  trustedDevices = cargarDispositivosConfianza()
+  console.log(`[TRUST] Dispositivos de confianza al iniciar: ${trustedDevices.length}`, JSON.stringify(trustedDevices))
 
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)

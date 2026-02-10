@@ -12,10 +12,20 @@ function Reproductor({ url, playing, volume }) {
   // Extraer ID del video
   useEffect(() => {
     if (url) {
-      const idMatch = url.match(/(?:youtube\.com\/(?:[^/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?/\s]{11})/)
+      // Remover timestamp de repeat single
+      const cleanUrl = url.replace(/#t=\d+$/, '')
+      const idMatch = cleanUrl.match(
+        /(?:youtube\.com\/(?:[^/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?/\s]{11})/
+      )
       const newId = idMatch ? idMatch[1] : null
       if (newId && newId !== videoId) {
         setVideoId(newId)
+      } else if (newId && newId === videoId && playerRef.current) {
+        // Mismo video (repeat single): reiniciar desde el inicio
+        if (playerRef.current.seekTo) {
+          playerRef.current.seekTo(0, true)
+          playerRef.current.playVideo()
+        }
       }
     }
   }, [url])

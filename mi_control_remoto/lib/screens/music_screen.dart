@@ -31,62 +31,6 @@ class _MusicScreenState extends State<MusicScreen> {
     });
   }
 
-  // Manejar seleccion de cancion (con dialogo si ya hay una reproduciendose)
-  void _seleccionarCancion(BuildContext context, TrackInfo track, AudioProvider provider) {
-    if (provider.isPlayingMusic && provider.currentTrack != null) {
-      // Ya hay una cancion, mostrar dialogo
-      showDialog(
-        context: context,
-        builder: (_) => AlertDialog(
-          backgroundColor: const Color(0xFF1A1A2E),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: Text(track.title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: GoogleFonts.rajdhani(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
-          ),
-          content: Text('Que deseas hacer con esta cancion?',
-            style: TextStyle(color: Colors.white70),
-          ),
-          actions: [
-            TextButton.icon(
-              icon: const Icon(Icons.queue_music, color: Color(0xFF00C6FF)),
-              label: Text('Agregar a cola', style: TextStyle(color: Color(0xFF00C6FF))),
-              onPressed: () {
-                provider.addToQueue(track);
-                Navigator.pop(context);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('Agregado a la cola: ${track.title}'),
-                    backgroundColor: const Color(0xFF00C6FF),
-                    duration: const Duration(seconds: 2),
-                  ),
-                );
-              },
-            ),
-            ElevatedButton.icon(
-              icon: const Icon(Icons.play_arrow),
-              label: const Text('Reproducir ahora'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF00C6FF),
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-              onPressed: () {
-                Navigator.pop(context);
-                provider.playTrack(track);
-                Navigator.push(context, MaterialPageRoute(builder: (_) => const PlayerScreen()));
-              },
-            ),
-          ],
-        ),
-      );
-    } else {
-      // No hay cancion, reproducir directamente
-      provider.playTrack(track);
-      Navigator.push(context, MaterialPageRoute(builder: (_) => const PlayerScreen()));
-    }
-  }
 
   Future<void> _buscarVideos(String query) async {
     setState(() => _isLoading = true);
@@ -306,125 +250,152 @@ class _MusicScreenState extends State<MusicScreen> {
           const SizedBox(width: 8),
         ],
       ),
-      body: Column(
+      body: Stack(
         children: [
-          // Buscador
-          Padding(
-            padding: const EdgeInsets.all(16.0),
-            child: TextField(
-              controller: _searchController,
-              onChanged: (val) {
-                 _onSearchChanged(val);
-                 setState(() {});
-              },
-              style: const TextStyle(color: Colors.white),
-              decoration: InputDecoration(
-                hintText: 'Buscar en YouTube...',
-                hintStyle: TextStyle(color: Colors.white.withOpacity(0.5)),
-                prefixIcon: const Icon(Icons.search, color: Color(0xFF00C6FF)),
-                filled: true,
-                fillColor: Colors.white.withOpacity(0.05),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(15),
-                  borderSide: BorderSide.none,
+          Column(
+            children: [
+              // Buscador
+              Padding(
+                padding: const EdgeInsets.all(16.0),
+                child: TextField(
+                  controller: _searchController,
+                  onChanged: (val) {
+                     _onSearchChanged(val);
+                     setState(() {});
+                  },
+                  style: const TextStyle(color: Colors.white),
+                  decoration: InputDecoration(
+                    hintText: 'Buscar en YouTube...',
+                    hintStyle: TextStyle(color: Colors.white.withOpacity(0.5)),
+                    prefixIcon: const Icon(Icons.search, color: Color(0xFF00C6FF)),
+                    filled: true,
+                    fillColor: Colors.white.withOpacity(0.05),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(15),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ),
 
-          // Control de Volumen
-          Container(
-            margin: const EdgeInsets.symmetric(horizontal: 16),
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: const Color(0xFF1A1A2E),
-              borderRadius: BorderRadius.circular(15),
-              border: Border.all(color: Colors.white.withOpacity(0.05)),
-            ),
-            child: Column(
-              children: [
-                // Volumen Sistema PC
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text('Volumen Sistema PC', style: GoogleFonts.rajdhani(color: Colors.white, fontWeight: FontWeight.bold)),
-                    Text('${audioProvider.volume.toInt()}%', style: const TextStyle(color: Color(0xFF00FF88))),
-                  ],
+              // Panel de volumen colapsable
+              Container(
+                margin: const EdgeInsets.symmetric(horizontal: 16),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1A1A2E),
+                  borderRadius: BorderRadius.circular(15),
+                  border: Border.all(color: Colors.white.withOpacity(0.05)),
                 ),
-                Slider(
-                  value: audioProvider.volume,
-                  min: 0,
-                  max: 100,
-                  activeColor: const Color(0xFF00FF88),
-                  inactiveColor: Colors.white.withOpacity(0.1),
-                  onChanged: (val) {
-                    audioProvider.setVolume(val);
-                  },
-                ),
-                
-                const Divider(color: Colors.white12, height: 30),
-
-                // Volumen Musica
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text('Volumen Música (YouTube)', style: GoogleFonts.rajdhani(color: Colors.white, fontWeight: FontWeight.bold)),
-                    Text('${audioProvider.musicVolume.toInt()}%', style: const TextStyle(color: Color(0xFF00C6FF))),
-                  ],
-                ),
-                Slider(
-                  value: audioProvider.musicVolume,
-                  min: 0,
-                  max: 100,
-                  activeColor: const Color(0xFF00C6FF),
-                  inactiveColor: Colors.white.withOpacity(0.1),
-                  onChanged: (val) {
-                    audioProvider.setMusicVolume(val);
-                  },
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 10),
-          
-          // Seccion Recomendados (Solo si search vacio y logueado)
-          if (_searchController.text.isEmpty && audioProvider.isLoggedIn && audioProvider.recommendedVideos.isNotEmpty)
-             Expanded(
-               child: Column(
-                 crossAxisAlignment: CrossAxisAlignment.start,
-                 children: [
-                   Padding(
-                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                     child: Text('Recomendado para ti', style: GoogleFonts.rajdhani(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
-                   ),
-                   Expanded(
-                     child: ListView.builder(
-                       itemCount: audioProvider.recommendedVideos.length,
-                       padding: const EdgeInsets.symmetric(horizontal: 16),
-                       itemBuilder: (context, index) {
-                         final video = audioProvider.recommendedVideos[index];
-                         return _buildVideoRecomendado(video, audioProvider);
-                       },
-                     ),
-                   ),
-                 ],
-               ),
-             ),
-
-          // Lista de Resultados de Busqueda
-          if (_searchController.text.isNotEmpty)
-            Expanded(
-              child: _isLoading
-                  ? const Center(child: CircularProgressIndicator(color: Color(0xFF00C6FF)))
-                  : ListView.builder(
-                      itemCount: _searchResults.length,
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      itemBuilder: (context, index) {
-                        final video = _searchResults[index];
-                        return _buildVideoResultado(video, audioProvider);
-                      },
+                child: Theme(
+                  data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+                  child: ExpansionTile(
+                    tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 0),
+                    childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    collapsedIconColor: Colors.white38,
+                    iconColor: const Color(0xFF00C6FF),
+                    title: Row(
+                      children: [
+                        const Icon(Icons.volume_up, color: Color(0xFF00FF88), size: 20),
+                        const SizedBox(width: 10),
+                        Text('Volumen', style: GoogleFonts.rajdhani(color: Colors.white, fontWeight: FontWeight.bold)),
+                        const Spacer(),
+                        // Indicador compacto de valores
+                        Text(
+                          'PC ${audioProvider.volume.toInt()}% | YT ${audioProvider.musicVolume.toInt()}%',
+                          style: const TextStyle(color: Colors.white38, fontSize: 11),
+                        ),
+                      ],
                     ),
+                    children: [
+                      // Volumen Sistema PC
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text('Sistema PC', style: GoogleFonts.rajdhani(color: Colors.white)),
+                          Text('${audioProvider.volume.toInt()}%', style: const TextStyle(color: Color(0xFF00FF88))),
+                        ],
+                      ),
+                      Slider(
+                        value: audioProvider.volume, min: 0, max: 100,
+                        activeColor: const Color(0xFF00FF88),
+                        inactiveColor: Colors.white.withOpacity(0.1),
+                        onChanged: (val) => audioProvider.setVolume(val),
+                      ),
+                      const SizedBox(height: 4),
+                      // Volumen YouTube
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text('YouTube', style: GoogleFonts.rajdhani(color: Colors.white)),
+                          Text('${audioProvider.musicVolume.toInt()}%', style: const TextStyle(color: Color(0xFF00C6FF))),
+                        ],
+                      ),
+                      Slider(
+                        value: audioProvider.musicVolume, min: 0, max: 100,
+                        activeColor: const Color(0xFF00C6FF),
+                        inactiveColor: Colors.white.withOpacity(0.1),
+                        onChanged: (val) => audioProvider.setMusicVolume(val),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 10),
+              
+              // Seccion Recomendados (Solo si search vacio y logueado)
+              if (_searchController.text.isEmpty && audioProvider.isLoggedIn && audioProvider.recommendedVideos.isNotEmpty)
+                 Expanded(
+                   child: Column(
+                     crossAxisAlignment: CrossAxisAlignment.start,
+                     children: [
+                       Padding(
+                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                         child: Text('Recomendado para ti', style: GoogleFonts.rajdhani(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+                       ),
+                       Expanded(
+                         child: ListView.builder(
+                           itemCount: audioProvider.recommendedVideos.length,
+                           padding: const EdgeInsets.symmetric(horizontal: 16),
+                           itemBuilder: (context, index) {
+                             final video = audioProvider.recommendedVideos[index];
+                             return _buildVideoRecomendado(video, audioProvider);
+                           },
+                         ),
+                       ),
+                     ],
+                   ),
+                 ),
+
+              // Lista de Resultados de Busqueda
+              if (_searchController.text.isNotEmpty)
+                Expanded(
+                  child: _isLoading
+                      ? const Center(child: CircularProgressIndicator(color: Color(0xFF00C6FF)))
+                      : ListView.builder(
+                          itemCount: _searchResults.length,
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          itemBuilder: (context, index) {
+                            final video = _searchResults[index];
+                            return _buildVideoResultado(video, audioProvider);
+                          },
+                        ),
+                ),
+            ],
+          ),
+          // Boton flotante para ir al reproductor
+          if (audioProvider.isConnected)
+            Positioned(
+              right: 16,
+              bottom: 16,
+              child: FloatingActionButton(
+                heroTag: 'irAlReproductor',
+                backgroundColor: const Color(0xFF00C6FF),
+                onPressed: () {
+                  Navigator.push(context, MaterialPageRoute(builder: (_) => const PlayerScreen()));
+                },
+                child: const Icon(Icons.music_note, color: Colors.white),
+              ),
             ),
         ],
       ),
@@ -434,30 +405,12 @@ class _MusicScreenState extends State<MusicScreen> {
   // Widget para video recomendado
   Widget _buildVideoRecomendado(Map<String, String> video, AudioProvider audioProvider) {
     final track = TrackInfo.desdeRecomendacion(video);
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.03),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.white.withOpacity(0.05)),
-      ),
-      child: ListTile(
-        leading: ClipRRect(
-          borderRadius: BorderRadius.circular(8),
-          child: Image.network(video['thumbnail']!, width: 80, fit: BoxFit.cover),
-        ),
-        title: Text(
-          video['title']!,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: GoogleFonts.rajdhani(color: Colors.white, fontWeight: FontWeight.bold),
-        ),
-        subtitle: Text(
-          video['channel']!,
-          style: TextStyle(color: Colors.white.withOpacity(0.5)),
-        ),
-        onTap: () => _seleccionarCancion(context, track, audioProvider),
-      ),
+    return _buildTarjetaMusica(
+      thumbnail: video['thumbnail'] ?? '',
+      title: video['title'] ?? '',
+      subtitle: video['channel'] ?? '',
+      track: track,
+      audioProvider: audioProvider,
     );
   }
 
@@ -469,6 +422,23 @@ class _MusicScreenState extends State<MusicScreen> {
       author: video.author,
       thumbnailUrl: video.thumbnails.mediumResUrl,
     );
+    return _buildTarjetaMusica(
+      thumbnail: video.thumbnails.mediumResUrl,
+      title: video.title,
+      subtitle: video.author,
+      track: track,
+      audioProvider: audioProvider,
+    );
+  }
+
+  // Tarjeta reutilizable con botones directos
+  Widget _buildTarjetaMusica({
+    required String thumbnail,
+    required String title,
+    required String subtitle,
+    required TrackInfo track,
+    required AudioProvider audioProvider,
+  }) {
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
@@ -476,23 +446,102 @@ class _MusicScreenState extends State<MusicScreen> {
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: Colors.white.withOpacity(0.05)),
       ),
-      child: ListTile(
-        leading: ClipRRect(
-          borderRadius: BorderRadius.circular(8),
-          child: Image.network(video.thumbnails.mediumResUrl, width: 80, fit: BoxFit.cover),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Row(
+          children: [
+            // Thumbnail
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: SizedBox(
+                width: 60, height: 60,
+                child: thumbnail.isNotEmpty
+                    ? Image.network(thumbnail, fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => Container(
+                          color: const Color(0xFF1A1A2E),
+                          child: const Icon(Icons.music_note, color: Colors.white38),
+                        ),
+                      )
+                    : Container(
+                        color: const Color(0xFF1A1A2E),
+                        child: const Icon(Icons.music_note, color: Colors.white38),
+                      ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            // Info
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title,
+                    maxLines: 2, overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.rajdhani(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(subtitle,
+                    maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: Colors.white.withOpacity(0.5), fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 4),
+            // Boton reproducir ahora
+            _buildBotonAccion(
+              icono: Icons.play_circle_filled,
+              color: const Color(0xFF00C6FF),
+              tooltip: 'Reproducir',
+              onTap: () {
+                audioProvider.playTrack(track);
+                Navigator.push(context, MaterialPageRoute(builder: (_) => const PlayerScreen()));
+              },
+            ),
+            const SizedBox(width: 4),
+            // Boton agregar a cola
+            _buildBotonAccion(
+              icono: Icons.playlist_add,
+              color: const Color(0xFFFF6B9D),
+              tooltip: 'Agregar a cola',
+              onTap: () {
+                audioProvider.addToQueue(track);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Agregado a la cola: ${track.title}'),
+                    backgroundColor: const Color(0xFF00C6FF),
+                    duration: const Duration(seconds: 2),
+                  ),
+                );
+              },
+            ),
+          ],
         ),
-        title: Text(
-          video.title,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: GoogleFonts.rajdhani(color: Colors.white, fontWeight: FontWeight.bold),
+      ),
+    );
+  }
+
+  // Boton circular compacto
+  Widget _buildBotonAccion({
+    required IconData icono,
+    required Color color,
+    required String tooltip,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(20),
+      child: Tooltip(
+        message: tooltip,
+        child: Container(
+          width: 36, height: 36,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: color.withOpacity(0.15),
+          ),
+          child: Icon(icono, color: color, size: 20),
         ),
-        subtitle: Text(
-          video.author,
-          style: TextStyle(color: Colors.white.withOpacity(0.5)),
-        ),
-        onTap: () => _seleccionarCancion(context, track, audioProvider),
       ),
     );
   }
 }
+

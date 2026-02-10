@@ -5,8 +5,46 @@ import '../providers/audio_provider.dart';
 import '../widgets/cola_reproduccion_sheet.dart';
 
 // Pantalla de reproductor estilo app de musica
-class PlayerScreen extends StatelessWidget {
+class PlayerScreen extends StatefulWidget {
   const PlayerScreen({super.key});
+
+  @override
+  State<PlayerScreen> createState() => _PlayerScreenState();
+}
+
+class _PlayerScreenState extends State<PlayerScreen> {
+  // Mostrar SnackBar con feedback
+  void _mostrarFeedback(String mensaje, {IconData? icono}) {
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icono != null) ...[
+              Icon(icono, color: const Color(0xFF00C6FF), size: 18),
+              const SizedBox(width: 8),
+            ],
+            Flexible(
+              child: Text(
+                mensaje,
+                style: GoogleFonts.rajdhani(
+                  color: Colors.white,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+        backgroundColor: const Color(0xFF1A1A2E),
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        duration: const Duration(seconds: 2),
+        margin: const EdgeInsets.symmetric(horizontal: 40, vertical: 10),
+      ),
+    );
+  }
 
   // Formatear segundos a mm:ss
   String _formatearTiempo(double seconds) {
@@ -28,6 +66,7 @@ class PlayerScreen extends StatelessWidget {
         final current = provider.currentTime;
         final total = provider.totalDuration;
         final repeatMode = provider.repeatMode;
+        final valoracion = provider.valoracionActual;
 
         return Scaffold(
           backgroundColor: const Color(0xFF0F0F1A),
@@ -40,6 +79,7 @@ class PlayerScreen extends StatelessWidget {
                     opacity: 0.15,
                     child: Image.network(
                       thumbnail,
+                      key: ValueKey(thumbnail),
                       fit: BoxFit.cover,
                       errorBuilder: (_, __, ___) => const SizedBox(),
                     ),
@@ -71,7 +111,10 @@ class PlayerScreen extends StatelessWidget {
                     const Spacer(flex: 1),
                     // Portada
                     _buildPortada(thumbnail),
-                    const SizedBox(height: 30),
+                    const SizedBox(height: 20),
+                    // Botones like/dislike
+                    _buildBotonesValoracion(provider, valoracion),
+                    const SizedBox(height: 10),
                     // Info de la cancion
                     _buildInfoCancion(title, author),
                     const SizedBox(height: 25),
@@ -141,6 +184,7 @@ class PlayerScreen extends StatelessWidget {
         child: thumbnail.isNotEmpty
             ? Image.network(
                 thumbnail,
+                key: ValueKey(thumbnail),
                 fit: BoxFit.cover,
                 errorBuilder: (_, __, ___) => _buildPlaceholderPortada(),
               )
@@ -154,6 +198,96 @@ class PlayerScreen extends StatelessWidget {
       color: const Color(0xFF1A1A2E),
       child: const Center(
         child: Icon(Icons.music_note, color: Color(0xFF00C6FF), size: 80),
+      ),
+    );
+  }
+
+  // Botones de like y dislike
+  Widget _buildBotonesValoracion(AudioProvider provider, String valoracion) {
+    final isLoggedIn = provider.isLoggedIn;
+
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        // Dislike
+        _botonValoracion(
+          icono: valoracion == 'dislike'
+              ? Icons.thumb_down_alt
+              : Icons.thumb_down_alt_outlined,
+          color: valoracion == 'dislike'
+              ? const Color(0xFFFF6B6B)
+              : Colors.white38,
+          onPressed: () async {
+            if (!isLoggedIn) {
+              _mostrarFeedback(
+                'Inicia sesion para valorar',
+                icono: Icons.login,
+              );
+              return;
+            }
+            final ok = await provider.darDislikeActual();
+            if (ok) {
+              final nuevoEstado = provider.valoracionActual;
+              _mostrarFeedback(
+                nuevoEstado == 'dislike'
+                    ? 'No me gusta marcado'
+                    : 'Valoracion eliminada',
+                icono: nuevoEstado == 'dislike'
+                    ? Icons.thumb_down_alt
+                    : Icons.remove_circle_outline,
+              );
+            }
+          },
+        ),
+        const SizedBox(width: 30),
+        // Like
+        _botonValoracion(
+          icono: valoracion == 'like'
+              ? Icons.thumb_up_alt
+              : Icons.thumb_up_alt_outlined,
+          color: valoracion == 'like'
+              ? const Color(0xFF00C6FF)
+              : Colors.white38,
+          onPressed: () async {
+            if (!isLoggedIn) {
+              _mostrarFeedback(
+                'Inicia sesion para valorar',
+                icono: Icons.login,
+              );
+              return;
+            }
+            final ok = await provider.darLikeActual();
+            if (ok) {
+              final nuevoEstado = provider.valoracionActual;
+              _mostrarFeedback(
+                nuevoEstado == 'like'
+                    ? 'Me gusta marcado'
+                    : 'Valoracion eliminada',
+                icono: nuevoEstado == 'like'
+                    ? Icons.thumb_up_alt
+                    : Icons.remove_circle_outline,
+              );
+            }
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _botonValoracion({
+    required IconData icono,
+    required Color color,
+    required VoidCallback onPressed,
+  }) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(30),
+        onTap: onPressed,
+        child: Padding(
+          padding: const EdgeInsets.all(10),
+          child: Icon(icono, color: color, size: 26),
+        ),
       ),
     );
   }
@@ -243,7 +377,7 @@ class PlayerScreen extends StatelessWidget {
     );
   }
 
-  // Controles principales: repetir, anterior, play/pause, siguiente
+  // Controles principales: repetir, anterior, play/pause, siguiente, shuffle
   Widget _buildControles(AudioProvider provider, bool isPlaying, RepeatMode repeatMode) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 30),
@@ -261,16 +395,47 @@ class PlayerScreen extends StatelessWidget {
                   : const Color(0xFF00C6FF),
               size: 26,
             ),
-            onPressed: () => provider.toggleRepeatMode(),
+            onPressed: () {
+              provider.toggleRepeatMode();
+              final modo = provider.repeatMode;
+              String texto;
+              IconData iconoFeedback;
+              switch (modo) {
+                case RepeatMode.off:
+                  texto = 'Repetir desactivado';
+                  iconoFeedback = Icons.repeat;
+                  break;
+                case RepeatMode.list:
+                  texto = 'Repetir toda la cola';
+                  iconoFeedback = Icons.repeat;
+                  break;
+                case RepeatMode.single:
+                  texto = 'Repetir cancion actual';
+                  iconoFeedback = Icons.repeat_one;
+                  break;
+              }
+              _mostrarFeedback(texto, icono: iconoFeedback);
+            },
           ),
           // Anterior
           IconButton(
             icon: const Icon(Icons.skip_previous_rounded, color: Colors.white, size: 40),
-            onPressed: () => provider.previousTrack(),
+            onPressed: () {
+              provider.previousTrack();
+              _mostrarFeedback('Cancion anterior', icono: Icons.skip_previous_rounded);
+            },
           ),
           // Play/Pause
           GestureDetector(
-            onTap: () => provider.togglePlayPause(),
+            onTap: () {
+              provider.togglePlayPause();
+              _mostrarFeedback(
+                provider.isPlayingMusic ? 'Reproduciendo' : 'Pausado',
+                icono: provider.isPlayingMusic
+                    ? Icons.play_arrow_rounded
+                    : Icons.pause_rounded,
+              );
+            },
             child: Container(
               width: 70,
               height: 70,
@@ -297,7 +462,10 @@ class PlayerScreen extends StatelessWidget {
           // Siguiente
           IconButton(
             icon: const Icon(Icons.skip_next_rounded, color: Colors.white, size: 40),
-            onPressed: () => provider.nextTrack(),
+            onPressed: () {
+              provider.nextTrack();
+              _mostrarFeedback('Siguiente cancion', icono: Icons.skip_next_rounded);
+            },
           ),
           // Placeholder para simetria
           const SizedBox(width: 48),
@@ -306,21 +474,43 @@ class PlayerScreen extends StatelessWidget {
     );
   }
 
-  // Barra inferior: volumen y cola
+  // Barra inferior: autoplay + volumen + cola
   Widget _buildBarraInferior(BuildContext context, AudioProvider provider) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 40),
+      padding: const EdgeInsets.symmetric(horizontal: 30),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
+          // Autoplay sugeridas
+          IconButton(
+            icon: Icon(
+              Icons.auto_awesome,
+              color: provider.autoplaySugeridas
+                  ? const Color(0xFFFF6B9D)
+                  : Colors.white24,
+              size: 22,
+            ),
+            tooltip: 'Autoplay sugeridas',
+            onPressed: () {
+              provider.toggleAutoplaySugeridas();
+              _mostrarFeedback(
+                provider.autoplaySugeridas
+                    ? 'Autoplay activado'
+                    : 'Autoplay desactivado',
+                icono: Icons.auto_awesome,
+              );
+            },
+          ),
           // Volumen
           IconButton(
             icon: const Icon(Icons.volume_up, color: Colors.white54, size: 24),
+            tooltip: 'Volumen',
             onPressed: () => _mostrarVolumen(context, provider),
           ),
           // Cola de reproduccion
           IconButton(
             icon: const Icon(Icons.queue_music, color: Colors.white54, size: 24),
+            tooltip: 'Cola de reproduccion',
             onPressed: () => _mostrarCola(context),
           ),
         ],

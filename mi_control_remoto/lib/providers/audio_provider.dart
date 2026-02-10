@@ -43,6 +43,13 @@ class AudioProvider with ChangeNotifier {
   String _currentVideoTitle = '';
   String _currentVideoThumbnail = '';
 
+  // Autoplay sugeridas
+  bool _autoplaySugeridas = true;
+  List<TrackInfo> _suggestedTracks = [];
+  bool _fetchingSugeridas = false;
+
+  // Valoracion del video actual
+  String _valoracionActual = 'none';
   double get volume => _volume;
   bool get isMuted => _isMuted;
   bool get isConnected => _status == ConnectionStatus.connected;
@@ -65,6 +72,11 @@ class AudioProvider with ChangeNotifier {
   double get totalDuration => _totalDuration;
   String get currentVideoTitle => _currentVideoTitle;
   String get currentVideoThumbnail => _currentVideoThumbnail;
+  bool get autoplaySugeridas => _autoplaySugeridas;
+  List<TrackInfo> get suggestedTracks => _suggestedTracks;
+  bool get fetchingSugeridas => _fetchingSugeridas;
+  String get valoracionActual => _valoracionActual;
+  YouTubeService get youtubeService => _youtubeService;
 
   AudioProvider() {
     _socketService.onDataCallback = _onDataReceived;
@@ -177,8 +189,11 @@ class AudioProvider with ChangeNotifier {
       // Progreso del reproductor de la PC
       _currentTime = (data['currentTime'] as num?)?.toDouble() ?? 0;
       _totalDuration = (data['duration'] as num?)?.toDouble() ?? 0;
-      if (data['title'] != null) _currentVideoTitle = data['title'];
-      if (data['thumbnail'] != null) _currentVideoThumbnail = data['thumbnail'];
+      // Solo actualizar titulo/thumbnail si no hay track con datos propios
+      if (_currentTrack == null) {
+        if (data['title'] != null) _currentVideoTitle = data['title'];
+        if (data['thumbnail'] != null) _currentVideoThumbnail = data['thumbnail'];
+      }
       notifyListeners();
     } else if (data['type'] == 'MUSIC_ENDED') {
       _onTrackEnded();
@@ -272,6 +287,10 @@ class AudioProvider with ChangeNotifier {
     _isPlayingMusic = true;
     notifyListeners();
     _socketService.playMusic(track.url);
+    // Buscar sugeridas basadas en el track actual
+    _buscarSugeridas(track);
+    // Consultar valoracion del video
+    _consultarValoracion(track.videoId);
   }
 
   // Mantener compatibilidad con llamadas existentes
@@ -307,7 +326,7 @@ class AudioProvider with ChangeNotifier {
 
   // Siguiente cancion
   void nextTrack() {
-    if (_queue.isEmpty) return;
+    if (_queue.isEmpty && _suggestedTracks.isEmpty) return;
     if (_repeatMode == RepeatMode.single) {
       // Repetir misma cancion
       if (_currentTrack != null) playTrack(_currentTrack!);
@@ -319,6 +338,12 @@ class AudioProvider with ChangeNotifier {
     } else if (_repeatMode == RepeatMode.list) {
       _currentIndex = 0;
       playTrack(_queue[_currentIndex]);
+    } else if (_autoplaySugeridas && _suggestedTracks.isNotEmpty) {
+      // Mover primera sugerida a la cola y reproducirla
+      final sugerida = _suggestedTracks.removeAt(0);
+      _queue.add(sugerida);
+      _currentIndex = _queue.length - 1;
+      playTrack(sugerida);
     }
   }
 
@@ -381,7 +406,12 @@ class AudioProvider with ChangeNotifier {
   // Cuando termina una cancion
   void _onTrackEnded() {
     if (_repeatMode == RepeatMode.single && _currentTrack != null) {
-      playTrack(_currentTrack!);
+      // Repetir: volver al inicio y reanudar
+      _currentTime = 0;
+      _isPlayingMusic = true;
+      notifyListeners();
+      // Re-enviar play con la misma URL para reiniciar
+      _socketService.playMusic(_currentTrack!.url);
     } else {
       nextTrack();
     }
@@ -399,11 +429,108 @@ class AudioProvider with ChangeNotifier {
     await prefs.setString('server_ip', ip);
   }
   
+  // Alternar autoplay sugeridas
+  void toggleAutoplaySugeridas() {
+    _autoplaySugeridas = !_autoplaySugeridas;
+    notifyListeners();
+  }
+
+  // Consultar valoracion del video actual
+  Future<void> _consultarValoracion(String videoId) async {
+    if (!_isLoggedIn) {
+      _valoracionActual = 'none';
+      notifyListeners();
+      return;
+    }
+    _valoracionActual = await _youtubeService.obtenerValoracion(videoId);
+    notifyListeners();
+  }
+
+  // Dar like al video actual
+  Future<bool> darLikeActual() async {
+    if (_currentTrack == null || !_isLoggedIn) return false;
+    final videoId = _currentTrack!.videoId;
+    if (_valoracionActual == 'like') {
+      // Quitar like
+      final ok = await _youtubeService.quitarValoracion(videoId);
+      if (ok) { _valoracionActual = 'none'; notifyListeners(); }
+      return ok;
+    } else {
+      final ok = await _youtubeService.darLike(videoId);
+      if (ok) { _valoracionActual = 'like'; notifyListeners(); }
+      return ok;
+    }
+  }
+
+  // Dar dislike al video actual
+  Future<bool> darDislikeActual() async {
+    if (_currentTrack == null || !_isLoggedIn) return false;
+    final videoId = _currentTrack!.videoId;
+    if (_valoracionActual == 'dislike') {
+      // Quitar dislike
+      final ok = await _youtubeService.quitarValoracion(videoId);
+      if (ok) { _valoracionActual = 'none'; notifyListeners(); }
+      return ok;
+    } else {
+      final ok = await _youtubeService.darDislike(videoId);
+      if (ok) { _valoracionActual = 'dislike'; notifyListeners(); }
+      return ok;
+    }
+  }
+
+  // Buscar canciones similares usando youtube_explode
+  Future<void> _buscarSugeridas(TrackInfo track) async {
+    _fetchingSugeridas = true;
+    notifyListeners();
+    try {
+      // Buscar con titulo limpio (sin caracteres especiales)
+      final tituloLimpio = track.title
+          .replaceAll(RegExp(r'[^\w\s]'), '')
+          .trim();
+      final query = tituloLimpio.isNotEmpty ? tituloLimpio : track.title;
+      final searchList = await _yt.search.search(query);
+      final nuevasSugeridas = <TrackInfo>[];
+      for (final video in searchList.take(15)) {
+        // No agregar si ya esta en cola o es la actual
+        final yaEnCola = _queue.any((t) => t.videoId == video.id.value);
+        final esActual = track.videoId == video.id.value;
+        if (!yaEnCola && !esActual) {
+          nuevasSugeridas.add(TrackInfo.desdeVideo(
+            videoId: video.id.value,
+            title: video.title,
+            author: video.author,
+            thumbnailUrl: video.thumbnails.mediumResUrl,
+          ));
+        }
+      }
+      // Si no encontramos nada, intentar con solo el autor
+      if (nuevasSugeridas.isEmpty && track.author.isNotEmpty) {
+        final searchAutor = await _yt.search.search(track.author);
+        for (final video in searchAutor.take(10)) {
+          final yaEnCola = _queue.any((t) => t.videoId == video.id.value);
+          final esActual = track.videoId == video.id.value;
+          if (!yaEnCola && !esActual) {
+            nuevasSugeridas.add(TrackInfo.desdeVideo(
+              videoId: video.id.value,
+              title: video.title,
+              author: video.author,
+              thumbnailUrl: video.thumbnails.mediumResUrl,
+            ));
+          }
+        }
+      }
+      _suggestedTracks = nuevasSugeridas;
+    } catch (e) {
+      debugPrint('Error buscando sugeridas: $e');
+    }
+    _fetchingSugeridas = false;
+    notifyListeners();
+  }
+
   @override
   void dispose() {
     _yt.close();
     _socketService.disconnect();
-    // ...
     super.dispose();
   }
 }

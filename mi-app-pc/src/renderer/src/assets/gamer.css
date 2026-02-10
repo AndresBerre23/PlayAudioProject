@@ -552,6 +552,76 @@ body {
   box-shadow: 0 0 15px rgba(255, 69, 58, 0.2);
 }
 
+/* Layout en columna para los botones del modal */
+.modal-actions-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: stretch;
+}
+
+/* Boton de confianza permanente */
+.gamer-btn.trust {
+  background: linear-gradient(135deg, #00FF88 0%, #00C6FF 100%);
+  color: #0F0F1A;
+  box-shadow: 0 4px 15px rgba(0, 255, 136, 0.3);
+  font-weight: 800;
+}
+
+.gamer-btn.trust:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 20px rgba(0, 255, 136, 0.5);
+}
+
+/* Boton de descarga de app movil */
+.download-app-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 15px;
+  padding: 10px 22px;
+  border: none;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 50%, #a855f7 100%);
+  color: #fff;
+  font-family: 'Rajdhani', sans-serif;
+  font-weight: 700;
+  font-size: 0.9rem;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: all 0.3s ease;
+  box-shadow: 0 4px 15px rgba(99, 102, 241, 0.3);
+}
+
+.download-app-btn:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 25px rgba(139, 92, 246, 0.5);
+  background: linear-gradient(135deg, #818cf8 0%, #a78bfa 50%, #c084fc 100%);
+}
+
+.download-app-btn:active {
+  transform: translateY(0);
+}
+
+.download-icon {
+  font-size: 1.1rem;
+  animation: bounceDown 2s infinite;
+}
+
+@keyframes bounceDown {
+
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+
+  50% {
+    transform: translateY(3px);
+  }
+}
+
 @keyframes fadeIn {
   from {
     opacity: 0;
@@ -572,4 +642,98 @@ body {
     transform: translateY(0);
     opacity: 1;
   }
+}
+
+/* Boton Dispositivos de Confianza */
+.trusted-devices-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 8px 18px;
+  border: 1px solid rgba(0, 255, 200, 0.3);
+  border-radius: 8px;
+  background: rgba(0, 255, 200, 0.05);
+  color: rgba(0, 255, 200, 0.8);
+  font-family: 'Rajdhani', sans-serif;
+  font-weight: 600;
+  font-size: 0.8rem;
+  letter-spacing: 1px;
+  cursor: pointer;
+  transition: all 0.3s ease;
+}
+
+.trusted-devices-btn:hover {
+  background: rgba(0, 255, 200, 0.12);
+  border-color: rgba(0, 255, 200, 0.5);
+  color: #00ffc8;
+}
+
+/* Modal de Dispositivos de Confianza */
+.trusted-modal {
+  min-width: 340px;
+  max-width: 420px;
+}
+
+.trusted-list {
+  list-style: none;
+  padding: 0;
+  margin: 10px 0 0 0;
+  max-height: 250px;
+  overflow-y: auto;
+}
+
+.trusted-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  padding: 10px 14px;
+  margin-bottom: 8px;
+  transition: background 0.2s ease;
+}
+
+.trusted-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.trusted-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.trusted-name {
+  color: #fff;
+  font-family: 'Rajdhani', sans-serif;
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+
+.trusted-date {
+  color: rgba(255, 255, 255, 0.4);
+  font-size: 0.75rem;
+}
+
+.trusted-remove-btn {
+  background: rgba(255, 60, 60, 0.1);
+  border: 1px solid rgba(255, 60, 60, 0.3);
+  color: #ff4444;
+  border-radius: 6px;
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 0.85rem;
+  transition: all 0.2s ease;
+}
+
+.trusted-remove-btn:hover {
+  background: rgba(255, 60, 60, 0.25);
+  border-color: #ff4444;
 }
