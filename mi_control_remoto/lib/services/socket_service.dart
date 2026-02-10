@@ -1,61 +1,119 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 class SocketService {
   WebSocketChannel? _channel;
+  StreamSubscription? _subscription;
   Function(dynamic)? onDataCallback;
-  Function()? onDisconnectCallback;
+  Function(bool)? onConnectionChange;
+  bool _isConnected = false;
 
-  bool get isConnected => _channel != null;
+  bool get isConnected => _isConnected;
 
-  void connect(String ip, String port) {
-    if (_channel != null) {
-      _channel!.sink.close();
-    }
+  Future<void> connect(String ip, int port) async {
+    // Si ya hay conexión activa, desconectar primero
+    disconnect();
+
     try {
       final uri = Uri.parse('ws://$ip:$port');
+      print('Intentando conectar a $uri');
+      
       _channel = WebSocketChannel.connect(uri);
-      print('Conectando a $uri');
+      
+      // Esperar a que el stream esté listo
+      await _channel!.ready; 
+      
+      _isConnected = true;
+      if (onConnectionChange != null) onConnectionChange!(true);
 
-      _channel!.stream.listen(
-        (message) {
+      _subscription = _channel!.stream.listen(
+        (data) {
           if (onDataCallback != null) {
-            onDataCallback!(jsonDecode(message));
+            try {
+              final decoded = jsonDecode(data);
+              onDataCallback!(decoded);
+            } catch (e) {
+              print('Error decodificando JSON: $e');
+            }
           }
         },
-        onDone: () {
-          print('WebSocket cerrado');
-          _channel = null;
-          if (onDisconnectCallback != null) onDisconnectCallback!();
-        },
         onError: (error) {
-          print('Error WebSocket: $error');
-          _channel = null;
-          if (onDisconnectCallback != null) onDisconnectCallback!();
+          print('Error en WebSocket: $error');
+          disconnect();
+        },
+        onDone: () {
+          print('WebSocket cerrado por el servidor');
+          disconnect();
         },
       );
     } catch (e) {
-      print('Error al conectar: $e');
-      _channel = null;
+      print('Error conectando al socket: $e');
+      disconnect();
+      rethrow; // Re-lanzar para que el provider lo maneje
     }
   }
 
   void disconnect() {
-    if (_channel != null) {
-      _channel!.sink.close();
-      _channel = null;
+    _subscription?.cancel();
+    _channel?.sink.close();
+    _subscription = null;
+    _channel = null;
+    if (_isConnected) {
+      _isConnected = false;
+      if (onConnectionChange != null) onConnectionChange!(false);
     }
   }
 
-  void setVolume(int volume) {
-    if (_channel != null) {
-      _channel!.sink.add(jsonEncode({'type': 'SET_VOLUME', 'value': volume}));
+  void _send(Map<String, dynamic> data) {
+    if (_channel != null && _isConnected) {
+      try {
+        _channel!.sink.add(jsonEncode(data));
+      } catch (e) {
+        print('Error enviando mensaje: $e');
+      }
     }
+  }
+
+  // --- Métodos de Protocolo ---
+
+  void requestPairing(String deviceName) {
+    _send({
+      'type': 'PAIR_REQUEST',
+      'deviceName': deviceName,
+    });
+  }
+
+  void setVolume(int value) {
+    _send({
+      'type': 'SET_VOLUME',
+      'value': value,
+    });
   }
 
   void toggleMute() {
-    if (_channel != null) {
-      _channel!.sink.add(jsonEncode({'type': 'TOGGLE_MUTE'}));
-    }
+    _send({
+      'type': 'TOGGLE_MUTE',
+    });
+  }
+
+  void playMusic(String url) {
+    _send({
+      'type': 'MUSIC_PLAY',
+      'url': url,
+    });
+  }
+
+  void pauseMusic() {
+    _send({
+      'type': 'MUSIC_PAUSE',
+    });
+  }
+
+  void setMusicVolume(double value) {
+    _send({
+      'type': 'SET_MUSIC_VOLUME',
+      'value': value,
+    });
   }
 }

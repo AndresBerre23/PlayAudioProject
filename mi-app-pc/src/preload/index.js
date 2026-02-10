@@ -1,23 +1,19 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { electronAPI } from '@electron-toolkit/preload'
 
-// Custom APIs for renderer
-const api = {
-  onSetIP: (callback) => ipcRenderer.on('SET_IP', (_, value) => callback(value)),
-  onClientConnected: (callback) => ipcRenderer.on('CLIENT_CONNECTED', () => callback())
-}
+contextBridge.exposeInMainWorld('electron', {
+  // Methods to send to Main
+  pairResponse: (deviceId, accepted) => ipcRenderer.send('PAIR_RESPONSE', { deviceId, accepted }),
+  minimizeApp: () => ipcRenderer.send('MINIMIZE_APP'),
+  toggleMaximizeApp: () => ipcRenderer.send('TOGGLE_MAXIMIZE_APP'),
+  closeApp: () => ipcRenderer.send('CLOSE_APP'),
 
-// Use `contextBridge` APIs to expose Electron APIs to
-// renderer only if context isolation is enabled, otherwise
-// just add to the DOM global.
-if (process.contextIsolated) {
-  try {
-    contextBridge.exposeInMainWorld('electron', electronAPI)
-    contextBridge.exposeInMainWorld('api', api)
-  } catch (error) {
-    console.error(error)
-  }
-} else {
-  window.electron = electronAPI
-  window.api = api
-}
+  // Methods to listen from Main
+  onSetIp: (callback) => ipcRenderer.on('SET_IP', (_, ip) => callback(ip)),
+  onPairRequest: (callback) => ipcRenderer.on('PAIR_REQUEST_UI', (_, data) => callback(data)),
+  onClientConnected: (callback) => ipcRenderer.on('CLIENT_CONNECTED', () => callback()),
+  
+  // Music controls (if needed for UI feedback)
+  onMusicPlay: (callback) => ipcRenderer.on('MUSIC_PLAY', (_, url) => callback(url)),
+  onMusicPause: (callback) => ipcRenderer.on('MUSIC_PAUSE', () => callback()),
+  onSetMusicVolume: (callback) => ipcRenderer.on('SET_MUSIC_VOLUME', (_, val) => callback(val)),
+})

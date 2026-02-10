@@ -1,42 +1,63 @@
-import { app, shell, BrowserWindow, ipcMain } from 'electron'
+import { app, BrowserWindow, ipcMain } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { WebSocketServer } from 'ws'
 import loudness from 'loudness'
 import os from 'os'
+import dgram from 'dgram'
+
+// Forzar autoplay sin interacción del usuario
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
 
 function getLocalIP() {
-  const interfaces = os.networkInterfaces();
+  const interfaces = os.networkInterfaces()
+  const candidates = []
+
   for (const name of Object.keys(interfaces)) {
     for (const iface of interfaces[name]) {
+      // Ignorar internos y no IPv4
       if (iface.family === 'IPv4' && !iface.internal) {
-        return iface.address;
+        // Ignorar direcciones comunes de adaptadores virtuales/puentes
+        // 192.168.56.x suele ser VirtualBox Host-Only
+        if (iface.address.startsWith('192.168.56.')) continue
+        
+        candidates.push(iface.address)
       }
     }
   }
-  return '127.0.0.1';
+
+  // Priorizar IPs típicas de hogar (192.168.0.x, 192.168.1.x, 192.168.100.x)
+  const preferred = candidates.find(ip => 
+    ip.startsWith('192.168.0.') || 
+    ip.startsWith('192.168.1.') ||
+    ip.startsWith('192.168.100.')
+  )
+
+  return preferred || candidates[0] || '127.0.0.1'
 }
 
 function createWindow() {
   const mainWindow = new BrowserWindow({
-    width: 400,
-    height: 300,
+    width: 1024,
+    height: 768,
     show: false,
-    frame: false, // Sin bordes para estilo gamer
-    transparent: true, // Fondo transparente para esquinas redondeadas personalizadas
+    frame: false,
+    transparent: false, // Desactivado para mejor rendimiento en pantalla completa
     alwaysOnTop: true,
     autoHideMenuBar: true,
     ...(process.platform === 'linux' ? { icon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false
+      sandbox: false,
+      contextIsolation: true
     }
   })
 
   mainWindow.on('ready-to-show', () => {
+    mainWindow.maximize()
     mainWindow.show()
-    mainWindow.webContents.send('SET_IP', getLocalIP());
+    mainWindow.webContents.send('SET_IP', getLocalIP())
   })
 
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
@@ -45,76 +66,183 @@ function createWindow() {
     mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
   }
   
-  return mainWindow;
+  return mainWindow
 }
 
-let mainWindow;
+let mainWindow
+
+// --- Servidor de Descubrimiento UDP ---
+const udpServer = dgram.createSocket('udp4')
+const DISCOVERY_PORT = 47777
+
+udpServer.on('error', (err) => {
+  console.log(`Error en Servidor UDP:\n${err.stack}`)
+  udpServer.close()
+})
+
+udpServer.on('message', (msg, rinfo) => {
+  const message = msg.toString()
+  if (message.trim() === 'DISCOVER_PLAYAUDIO_REQUEST') {
+    const response = JSON.stringify({
+      type: 'DISCOVER_RESPONSE',
+      hostname: os.hostname(),
+      ip: getLocalIP(),
+      port: 47778 // Cambiado de 8080 a 47778 para evitar conflictos
+    })
+    udpServer.send(response, rinfo.port, rinfo.address, (err) => {
+      if (err) console.error('Error enviando respuesta UDP:', err)
+      else console.log(`[UDP] Respondido a ${rinfo.address}:${rinfo.port}`)
+    })
+  }
+})
+
+udpServer.bind(DISCOVERY_PORT, () => {
+  console.log(`Servidor de Descubrimiento UDP escuchando en puerto ${DISCOVERY_PORT}`)
+})
+// ----------------------------
+
 
 // Servidor WebSocket
-const wss = new WebSocketServer({ port: 8080 });
+const wss = new WebSocketServer({ port: 47778 })
 
 function broadcast(data) {
   wss.clients.forEach((client) => {
-    if (client.readyState === 1) { // WebSocket.OPEN
-      client.send(JSON.stringify(data));
+    if (client.readyState === 1) { 
+      client.send(JSON.stringify(data))
     }
-  });
+  })
 }
 
-// Polling para mantener sincronizado el volumen si se cambia desde la PC
-let lastVolume = 0;
-let lastMuted = false;
+// Polling de volumen
+let lastVolume = 0
+let lastMuted = false
 
 setInterval(async () => {
   try {
-    const vol = await loudness.getVolume();
-    const muted = await loudness.getMuted();
+    const vol = await loudness.getVolume()
+    const muted = await loudness.getMuted()
     if (vol !== lastVolume || muted !== lastMuted) {
-      lastVolume = vol;
-      lastMuted = muted;
-      broadcast({ type: 'STATE_CHANGED', volume: vol, muted: muted });
+      lastVolume = vol
+      lastMuted = muted
+      broadcast({ type: 'STATE_CHANGED', volume: vol, muted: muted })
     }
-  } catch (e) {
-    console.error('Error polling volume:', e);
+  } catch {
+    // console.error('Error de sondeo:', e)
   }
-}, 1000); // Revisar cada segundo
+}, 1000)
 
-wss.on('connection', async (ws) => {
-  console.log('Cliente conectado');
-  
-  if (mainWindow) {
-    mainWindow.webContents.send('CLIENT_CONNECTED');
-    setTimeout(() => mainWindow.minimize(), 2000); // Minimizar después de 2 seg
-  }
-  
-  // Enviar estado inicial
-  try {
-    const vol = await loudness.getVolume();
-    const muted = await loudness.getMuted();
-    ws.send(JSON.stringify({ type: 'STATE_CHANGED', volume: vol, muted: muted }));
-  } catch (e) {
-    console.error('Error getting initial state:', e);
-  }
+// Manejo de Conexiones y Handshake
+let pendingPairRequests = new Map() // id -> ws
+
+wss.on('connection', async (ws, req) => {
+  const clientTag = req.socket.remoteAddress
+  console.log(`[WS] Nueva conexión desde: ${clientTag}`)
+  ws.isPaired = false
 
   ws.on('message', async (message) => {
     try {
-      const data = JSON.parse(message);
-      if (data.type === 'SET_VOLUME') {
-        await loudness.setVolume(data.value);
-        // El polling se encargará de notificar el cambio, o podemos forzarlo:
-        lastVolume = data.value;
-        broadcast({ type: 'STATE_CHANGED', volume: lastVolume, muted: lastMuted });
-      } else if (data.type === 'TOGGLE_MUTE') {
-        const currentMute = await loudness.getMuted();
-        await loudness.setMuted(!currentMute);
-        lastMuted = !currentMute;
-        broadcast({ type: 'STATE_CHANGED', volume: lastVolume, muted: lastMuted });
+      const msgString = message.toString()
+      console.log(`[WS] Mensaje recibido de ${clientTag}:`, msgString)
+      const data = JSON.parse(msgString)
+
+      // 1. Solicitud de Emparejamiento
+      if (data.type === 'PAIR_REQUEST') {
+        const deviceId = Math.random().toString(36).substring(7)
+        console.log(`[WS] Solicitud de emparejamiento recibida. DeviceID generado: ${deviceId}`)
+        pendingPairRequests.set(deviceId, ws)
+        
+        if (mainWindow) {
+          console.log('[WS] Enviando solicitud a UI...')
+          mainWindow.webContents.send('PAIR_REQUEST_UI', { 
+            deviceName: data.deviceName || 'Dispositivo Desconocido',
+            deviceId: deviceId
+          })
+          if (mainWindow.isMinimized()) mainWindow.restore()
+          mainWindow.focus()
+        } else {
+          console.error('[WS] Error: mainWindow no está disponible para mostrar popup')
+        }
+        return
       }
+
+      // 2. Comandos de Control (Solo si está emparejado)
+      if (!ws.isPaired) {
+        // En futuro bloquear, por ahora permitir
+      }
+
+      if (data.type === 'SET_VOLUME') {
+        await loudness.setVolume(data.value)
+        lastVolume = data.value
+        broadcast({ type: 'STATE_CHANGED', volume: lastVolume, muted: lastMuted })
+      } else if (data.type === 'TOGGLE_MUTE') {
+        const currentMute = await loudness.getMuted()
+        await loudness.setMuted(!currentMute)
+        lastMuted = !currentMute
+        broadcast({ type: 'STATE_CHANGED', volume: lastVolume, muted: lastMuted })
+      
+      // --- Comandos de Música (YouTube/Spotify) ---
+      } else if (data.type === 'MUSIC_PLAY') {
+         // data.url contiene el link de youtube
+         if (mainWindow) mainWindow.webContents.send('MUSIC_PLAY', data.url)
+      } else if (data.type === 'MUSIC_PAUSE') {
+         if (mainWindow) mainWindow.webContents.send('MUSIC_PAUSE')
+      } else if (data.type === 'SET_MUSIC_VOLUME') {
+         // data.value (0-100)
+         if (mainWindow) mainWindow.webContents.send('SET_MUSIC_VOLUME', data.value)
+      }
+
     } catch (e) {
-      console.error('Error processing message:', e);
+      console.error('Error procesando mensaje:', e)
     }
-  });
-});
+  })
+  
+  // Enviar estado inicial
+  const vol = await loudness.getVolume()
+  const muted = await loudness.getMuted()
+  ws.send(JSON.stringify({ type: 'STATE_CHANGED', volume: vol, muted: muted }))
+})
+
+// IPC para responder al emparejamiento desde la UI
+ipcMain.on('PAIR_RESPONSE', (event, { deviceId, accepted }) => {
+  const ws = pendingPairRequests.get(deviceId)
+  if (ws && ws.readyState === 1) {
+    if (accepted) {
+      ws.isPaired = true
+      ws.send(JSON.stringify({ type: 'PAIR_ACCEPTED' }))
+      console.log(`Dispositivo ${deviceId} aceptado.`)
+      
+      if (mainWindow) mainWindow.webContents.send('CLIENT_CONNECTED')
+      setTimeout(() => mainWindow.minimize(), 2000)
+
+    } else {
+      ws.send(JSON.stringify({ type: 'PAIR_REJECTED' }))
+      ws.close()
+      console.log(`Dispositivo ${deviceId} rechazado.`)
+    }
+  }
+  pendingPairRequests.delete(deviceId)
+})
+
+ipcMain.on('MINIMIZE_APP', () => {
+  if (mainWindow) mainWindow.minimize()
+})
+
+ipcMain.on('TOGGLE_MAXIMIZE_APP', () => {
+  if (mainWindow) {
+    if (mainWindow.isMaximized()) {
+      mainWindow.unmaximize()
+    } else {
+      mainWindow.maximize()
+    }
+  }
+})
+
+ipcMain.on('CLOSE_APP', () => {
+  // En apps de este tipo, a veces cerrar solo oculta a la bandeja, 
+  // pero el usuario pidió "cerrar" controles, así que cerramos la ventana o la app.
+  // Dado que es un servidor, ocultar sería mejor, pero cerraremos por simplicidad de UI request.
+  if (mainWindow) mainWindow.close()
+})
 
 app.whenReady().then(() => {
   electronApp.setAppUserModelId('com.electron')
