@@ -3,6 +3,8 @@ import 'package:provider/provider.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 import '../providers/audio_provider.dart';
+import '../models/track_info.dart';
+import 'player_screen.dart';
 import 'dart:async';
 
 class MusicScreen extends StatefulWidget {
@@ -27,6 +29,63 @@ class _MusicScreenState extends State<MusicScreen> {
         _buscarVideos(query);
       }
     });
+  }
+
+  // Manejar seleccion de cancion (con dialogo si ya hay una reproduciendose)
+  void _seleccionarCancion(BuildContext context, TrackInfo track, AudioProvider provider) {
+    if (provider.isPlayingMusic && provider.currentTrack != null) {
+      // Ya hay una cancion, mostrar dialogo
+      showDialog(
+        context: context,
+        builder: (_) => AlertDialog(
+          backgroundColor: const Color(0xFF1A1A2E),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Text(track.title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: GoogleFonts.rajdhani(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+          ),
+          content: Text('Que deseas hacer con esta cancion?',
+            style: TextStyle(color: Colors.white70),
+          ),
+          actions: [
+            TextButton.icon(
+              icon: const Icon(Icons.queue_music, color: Color(0xFF00C6FF)),
+              label: Text('Agregar a cola', style: TextStyle(color: Color(0xFF00C6FF))),
+              onPressed: () {
+                provider.addToQueue(track);
+                Navigator.pop(context);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Agregado a la cola: ${track.title}'),
+                    backgroundColor: const Color(0xFF00C6FF),
+                    duration: const Duration(seconds: 2),
+                  ),
+                );
+              },
+            ),
+            ElevatedButton.icon(
+              icon: const Icon(Icons.play_arrow),
+              label: const Text('Reproducir ahora'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF00C6FF),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              onPressed: () {
+                Navigator.pop(context);
+                provider.playTrack(track);
+                Navigator.push(context, MaterialPageRoute(builder: (_) => const PlayerScreen()));
+              },
+            ),
+          ],
+        ),
+      );
+    } else {
+      // No hay cancion, reproducir directamente
+      provider.playTrack(track);
+      Navigator.push(context, MaterialPageRoute(builder: (_) => const PlayerScreen()));
+    }
   }
 
   Future<void> _buscarVideos(String query) async {
@@ -374,6 +433,7 @@ class _MusicScreenState extends State<MusicScreen> {
 
   // Widget para video recomendado
   Widget _buildVideoRecomendado(Map<String, String> video, AudioProvider audioProvider) {
+    final track = TrackInfo.desdeRecomendacion(video);
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
@@ -396,21 +456,19 @@ class _MusicScreenState extends State<MusicScreen> {
           video['channel']!,
           style: TextStyle(color: Colors.white.withOpacity(0.5)),
         ),
-        onTap: () {
-          audioProvider.playMusic("https://www.youtube.com/watch?v=${video['id']}");
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Reproduciendo: ${video['title']}'),
-              backgroundColor: const Color(0xFF00C6FF),
-            ),
-          );
-        },
+        onTap: () => _seleccionarCancion(context, track, audioProvider),
       ),
     );
   }
 
   // Widget para video de resultado de busqueda
   Widget _buildVideoResultado(Video video, AudioProvider audioProvider) {
+    final track = TrackInfo.desdeVideo(
+      videoId: video.id.value,
+      title: video.title,
+      author: video.author,
+      thumbnailUrl: video.thumbnails.mediumResUrl,
+    );
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
@@ -433,15 +491,7 @@ class _MusicScreenState extends State<MusicScreen> {
           video.author,
           style: TextStyle(color: Colors.white.withOpacity(0.5)),
         ),
-        onTap: () {
-          audioProvider.playMusic(video.url);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Reproduciendo en PC: ${video.title}'),
-              backgroundColor: const Color(0xFF00C6FF),
-            ),
-          );
-        },
+        onTap: () => _seleccionarCancion(context, track, audioProvider),
       ),
     );
   }

@@ -116,4 +116,12 @@ class SocketService {
       'value': value,
     });
   }
+
+  // Buscar posicion en la cancion
+  void seekTo(double seconds) {
+    _send({
+      'type': 'MUSIC_SEEK',
+      'value': seconds,
+    });
+  }
 }

@@ -1,5 +1,5 @@
 /* eslint-disable react/prop-types */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useCallback } from 'react'
 import './Reproductor.css'
 
 function Reproductor({ url, playing, volume }) {
@@ -7,40 +7,77 @@ function Reproductor({ url, playing, volume }) {
   const containerRef = useRef(null)
   const [apiReady, setApiReady] = useState(false)
   const [videoId, setVideoId] = useState(null)
+  const progressIntervalRef = useRef(null)
 
-  // 1. Extraer ID del video
+  // Extraer ID del video
   useEffect(() => {
     if (url) {
-      const idMatch = url.match(/(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/)
+      const idMatch = url.match(/(?:youtube\.com\/(?:[^/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?/\s]{11})/)
       const newId = idMatch ? idMatch[1] : null
       if (newId && newId !== videoId) {
-        console.log('Nuevo Video ID:', newId)
         setVideoId(newId)
       }
     }
   }, [url])
 
-  // 2. Cargar API de YouTube
+  // Cargar API de YouTube
   useEffect(() => {
     if (!window.YT) {
       const tag = document.createElement('script')
       tag.src = "https://www.youtube.com/iframe_api"
       const firstScriptTag = document.getElementsByTagName('script')[0]
       firstScriptTag.parentNode.insertBefore(tag, firstScriptTag)
-      
-      window.onYouTubeIframeAPIReady = () => {
-        setApiReady(true)
-      }
+      window.onYouTubeIframeAPIReady = () => setApiReady(true)
     } else {
       setApiReady(true)
     }
   }, [])
 
-  // 3. Inicializar / Actualizar Player
+  // Enviar progreso al main process cada segundo
+  const iniciarPollingProgreso = useCallback(() => {
+    if (progressIntervalRef.current) clearInterval(progressIntervalRef.current)
+    progressIntervalRef.current = setInterval(() => {
+      const player = playerRef.current
+      if (player && player.getCurrentTime && player.getDuration) {
+        try {
+          const currentTime = player.getCurrentTime()
+          const duration = player.getDuration()
+          const videoData = player.getVideoData ? player.getVideoData() : {}
+          const thumbnail = videoId
+            ? `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`
+            : ''
+          if (window.electron && window.electron.sendMusicProgress) {
+            window.electron.sendMusicProgress({
+              currentTime,
+              duration,
+              title: videoData.title || '',
+              thumbnail
+            })
+          }
+        } catch (e) {
+          // Player puede no estar listo
+        }
+      }
+    }, 1000)
+  }, [videoId])
+
+  // Detener polling
+  const detenerPollingProgreso = useCallback(() => {
+    if (progressIntervalRef.current) {
+      clearInterval(progressIntervalRef.current)
+      progressIntervalRef.current = null
+    }
+  }, [])
+
+  // Limpiar al desmontar
+  useEffect(() => {
+    return () => detenerPollingProgreso()
+  }, [detenerPollingProgreso])
+
+  // Inicializar / Actualizar Player
   useEffect(() => {
     if (apiReady && videoId && containerRef.current) {
       if (!playerRef.current) {
-        // Crear Player
         playerRef.current = new window.YT.Player(containerRef.current, {
           height: '100%',
           width: '100%',
@@ -54,53 +91,79 @@ function Reproductor({ url, playing, volume }) {
           },
           events: {
             'onReady': (event) => {
-              // Sincronizar estado inicial
               if (playing) event.target.playVideo()
               event.target.setVolume(volume)
+              iniciarPollingProgreso()
+            },
+            'onStateChange': (event) => {
+              // Estado 0 = finalizado
+              if (event.data === 0) {
+                if (window.electron && window.electron.sendMusicEnded) {
+                  window.electron.sendMusicEnded()
+                }
+              }
+              // Estado 1 = reproduciendo
+              if (event.data === 1) {
+                iniciarPollingProgreso()
+              }
+              // Estado 2 = pausado
+              if (event.data === 2) {
+                detenerPollingProgreso()
+              }
             }
           }
         })
       } else {
-        // Cargar nuevo video
-        // playerRef.current.loadVideoById(videoId) // A veces falla si no está listo
-         if (playerRef.current.loadVideoById) {
-             playerRef.current.loadVideoById(videoId)
-         }
+        if (playerRef.current.loadVideoById) {
+          playerRef.current.loadVideoById(videoId)
+          iniciarPollingProgreso()
+        }
       }
     }
   }, [apiReady, videoId])
 
-  // 4. Controlar Play/Pause/Volumen
+  // Controlar Play/Pause
   useEffect(() => {
     if (playerRef.current && playerRef.current.playVideo) {
       if (playing) {
         playerRef.current.playVideo()
+        iniciarPollingProgreso()
       } else {
         playerRef.current.pauseVideo()
+        detenerPollingProgreso()
       }
     }
   }, [playing])
 
+  // Controlar Volumen
   useEffect(() => {
     if (playerRef.current && playerRef.current.setVolume) {
       playerRef.current.setVolume(volume)
     }
   }, [volume])
 
+  // Escuchar comando seek
+  useEffect(() => {
+    if (window.electron && window.electron.onMusicSeek) {
+      const cleanup = window.electron.onMusicSeek((seconds) => {
+        if (playerRef.current && playerRef.current.seekTo) {
+          playerRef.current.seekTo(seconds, true)
+        }
+      })
+      return cleanup
+    }
+  }, [])
+
   return (
     <div className="player-card">
       <div className="player-wrapper">
         <div ref={containerRef} id="youtube-player"></div>
       </div>
-      
       <div className="now-playing-info">
         <div className="status-indicator">
           <span className={`status-dot ${playing ? 'active' : ''}`}></span>
           <span className="status-text">{playing ? 'REPRODUCIENDO' : 'PAUSADO'}</span>
         </div>
-        
-        {/* Aquí podríamos poner el título si la API de YouTube lo devolviera fácil, 
-            por ahora mantenemos el estilo visual */}
         <div className="track-placeholder">
           <div className="fake-bar"></div>
           <div className="fake-bar short"></div>

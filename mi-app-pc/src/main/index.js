@@ -180,15 +180,15 @@ wss.on('connection', async (ws, req) => {
         lastMuted = !currentMute
         broadcast({ type: 'STATE_CHANGED', volume: lastVolume, muted: lastMuted })
       
-      // --- Comandos de Música (YouTube/Spotify) ---
+      // --- Comandos de Musica ---
       } else if (data.type === 'MUSIC_PLAY') {
-         // data.url contiene el link de youtube
          if (mainWindow) mainWindow.webContents.send('MUSIC_PLAY', data.url)
       } else if (data.type === 'MUSIC_PAUSE') {
          if (mainWindow) mainWindow.webContents.send('MUSIC_PAUSE')
       } else if (data.type === 'SET_MUSIC_VOLUME') {
-         // data.value (0-100)
          if (mainWindow) mainWindow.webContents.send('SET_MUSIC_VOLUME', data.value)
+      } else if (data.type === 'MUSIC_SEEK') {
+         if (mainWindow) mainWindow.webContents.send('MUSIC_SEEK', data.value)
       }
 
     } catch (e) {
@@ -223,6 +223,16 @@ ipcMain.on('PAIR_RESPONSE', (event, { deviceId, accepted }) => {
   pendingPairRequests.delete(deviceId)
 })
 
+// Progreso del reproductor: renderer -> main -> WebSocket al movil
+ipcMain.on('MUSIC_PROGRESS', (event, data) => {
+  broadcast({ type: 'MUSIC_PROGRESS', ...data })
+})
+
+// Fin de cancion: renderer -> main -> WebSocket al movil
+ipcMain.on('MUSIC_ENDED', () => {
+  broadcast({ type: 'MUSIC_ENDED' })
+})
+
 ipcMain.on('MINIMIZE_APP', () => {
   if (mainWindow) mainWindow.minimize()
 })
@@ -238,9 +248,6 @@ ipcMain.on('TOGGLE_MAXIMIZE_APP', () => {
 })
 
 ipcMain.on('CLOSE_APP', () => {
-  // En apps de este tipo, a veces cerrar solo oculta a la bandeja, 
-  // pero el usuario pidió "cerrar" controles, así que cerramos la ventana o la app.
-  // Dado que es un servidor, ocultar sería mejor, pero cerraremos por simplicidad de UI request.
   if (mainWindow) mainWindow.close()
 })
 

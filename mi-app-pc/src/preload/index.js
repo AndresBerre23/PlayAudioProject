@@ -2,13 +2,17 @@ import { contextBridge, ipcRenderer } from 'electron'
 
 contextBridge.exposeInMainWorld('electron', {
   process: { versions: process.versions },
-  // Methods to send to Main
+  // Metodos para enviar al Main
   pairResponse: (deviceId, accepted) => ipcRenderer.send('PAIR_RESPONSE', { deviceId, accepted }),
   minimizeApp: () => ipcRenderer.send('MINIMIZE_APP'),
   toggleMaximizeApp: () => ipcRenderer.send('TOGGLE_MAXIMIZE_APP'),
   closeApp: () => ipcRenderer.send('CLOSE_APP'),
+  // Enviar progreso del reproductor al main
+  sendMusicProgress: (data) => ipcRenderer.send('MUSIC_PROGRESS', data),
+  // Enviar evento de fin de cancion
+  sendMusicEnded: () => ipcRenderer.send('MUSIC_ENDED'),
 
-  // Methods to listen from Main
+  // Listeners desde Main
   onSetIp: (callback) => {
     const listener = (_, ip) => callback(ip)
     ipcRenderer.on('SET_IP', listener)
@@ -24,8 +28,6 @@ contextBridge.exposeInMainWorld('electron', {
     ipcRenderer.on('CLIENT_CONNECTED', listener)
     return () => ipcRenderer.removeListener('CLIENT_CONNECTED', listener)
   },
-  
-  // Music controls (if needed for UI feedback)
   onMusicPlay: (callback) => {
     const listener = (_, url) => callback(url)
     ipcRenderer.on('MUSIC_PLAY', listener)
@@ -41,4 +43,10 @@ contextBridge.exposeInMainWorld('electron', {
     ipcRenderer.on('SET_MUSIC_VOLUME', listener)
     return () => ipcRenderer.removeListener('SET_MUSIC_VOLUME', listener)
   },
+  onMusicSeek: (callback) => {
+    const listener = (_, val) => callback(val)
+    ipcRenderer.on('MUSIC_SEEK', listener)
+    return () => ipcRenderer.removeListener('MUSIC_SEEK', listener)
+  },
 })
+

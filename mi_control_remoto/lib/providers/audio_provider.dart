@@ -4,11 +4,13 @@ import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
+import '../models/track_info.dart';
 import '../services/discovery_service.dart';
 import '../services/socket_service.dart';
-import '../services/youtube_service.dart'; // Importar servicio nuevo
+import '../services/youtube_service.dart';
 
 enum ConnectionStatus { disconnected, searching, connecting, waitingForApproval, connected, rejected }
+enum RepeatMode { off, list, single }
 
 class AudioProvider with ChangeNotifier {
   final SocketService _socketService = SocketService();
@@ -31,6 +33,16 @@ class AudioProvider with ChangeNotifier {
   String _userAvatar = '';
   List<Map<String, String>> _recommendedVideos = [];
 
+  // Cola de reproduccion y track actual
+  List<TrackInfo> _queue = [];
+  int _currentIndex = -1;
+  TrackInfo? _currentTrack;
+  RepeatMode _repeatMode = RepeatMode.off;
+  double _currentTime = 0;
+  double _totalDuration = 0;
+  String _currentVideoTitle = '';
+  String _currentVideoThumbnail = '';
+
   double get volume => _volume;
   bool get isMuted => _isMuted;
   bool get isConnected => _status == ConnectionStatus.connected;
@@ -43,6 +55,16 @@ class AudioProvider with ChangeNotifier {
   String get userName => _userName;
   String get userAvatar => _userAvatar;
   List<Map<String, String>> get recommendedVideos => _recommendedVideos;
+
+  // Getters Reproductor
+  List<TrackInfo> get queue => _queue;
+  int get currentIndex => _currentIndex;
+  TrackInfo? get currentTrack => _currentTrack;
+  RepeatMode get repeatMode => _repeatMode;
+  double get currentTime => _currentTime;
+  double get totalDuration => _totalDuration;
+  String get currentVideoTitle => _currentVideoTitle;
+  String get currentVideoThumbnail => _currentVideoThumbnail;
 
   AudioProvider() {
     _socketService.onDataCallback = _onDataReceived;
@@ -136,18 +158,9 @@ class AudioProvider with ChangeNotifier {
   }
 
   void _onDataReceived(dynamic data) {
-    print('Datos recibidos: $data');
     if (data['type'] == 'STATE_CHANGED') {
       _volume = (data['volume'] as num).toDouble();
       _isMuted = data['muted'];
-      // Si recibimos estado, significa que estamos autorizados (o el servidor es viejo)
-      if (_status == ConnectionStatus.waitingForApproval || _status == ConnectionStatus.connecting) {
-        // Si el servidor envía estado, es que ya aceptó o no tiene handshake.
-        // Pero idealmente esperaríamos a PAIR_ACCEPTED. 
-        // Para compatibilidad, si recibimos estado, asumimos conectado.
-        // _status = ConnectionStatus.connected;
-        // notifyListeners();
-      }
       notifyListeners();
     } else if (data['type'] == 'PAIR_ACCEPTED') {
       _status = ConnectionStatus.connected;
@@ -156,11 +169,19 @@ class AudioProvider with ChangeNotifier {
       _status = ConnectionStatus.rejected;
       notifyListeners();
       _socketService.disconnect();
-      
       Future.delayed(const Duration(seconds: 3), () {
         _status = ConnectionStatus.disconnected;
         notifyListeners();
       });
+    } else if (data['type'] == 'MUSIC_PROGRESS') {
+      // Progreso del reproductor de la PC
+      _currentTime = (data['currentTime'] as num?)?.toDouble() ?? 0;
+      _totalDuration = (data['duration'] as num?)?.toDouble() ?? 0;
+      if (data['title'] != null) _currentVideoTitle = data['title'];
+      if (data['thumbnail'] != null) _currentVideoThumbnail = data['thumbnail'];
+      notifyListeners();
+    } else if (data['type'] == 'MUSIC_ENDED') {
+      _onTrackEnded();
     }
   }
 
@@ -227,9 +248,38 @@ class AudioProvider with ChangeNotifier {
     }
   }
 
+  // Reproducir un track especifico
+  void playTrack(TrackInfo track, {bool addToQueueIfPlaying = false}) {
+    if (!isConnected) return;
+    if (addToQueueIfPlaying && _isPlayingMusic) {
+      _queue.add(track);
+      notifyListeners();
+      return;
+    }
+    _currentTrack = track;
+    _currentVideoTitle = track.title;
+    _currentVideoThumbnail = track.thumbnailUrl;
+    _currentTime = 0;
+    _totalDuration = 0;
+    // Agregar a cola si no esta, o actualizar indice
+    final idx = _queue.indexWhere((t) => t.videoId == track.videoId);
+    if (idx == -1) {
+      _queue.add(track);
+      _currentIndex = _queue.length - 1;
+    } else {
+      _currentIndex = idx;
+    }
+    _isPlayingMusic = true;
+    notifyListeners();
+    _socketService.playMusic(track.url);
+  }
+
+  // Mantener compatibilidad con llamadas existentes
   void playMusic(String videoUrl) {
     if (!isConnected) return;
     _isPlayingMusic = true;
+    _currentTime = 0;
+    _totalDuration = 0;
     notifyListeners();
     _socketService.playMusic(videoUrl);
   }
@@ -239,6 +289,102 @@ class AudioProvider with ChangeNotifier {
     _isPlayingMusic = false;
     notifyListeners();
     _socketService.pauseMusic();
+  }
+
+  // Alternar play/pause
+  void togglePlayPause() {
+    if (_isPlayingMusic) {
+      pauseMusic();
+    } else {
+      // Si hay track actual, reanudar
+      if (_currentTrack != null) {
+        _isPlayingMusic = true;
+        notifyListeners();
+        _socketService.playMusic(_currentTrack!.url);
+      }
+    }
+  }
+
+  // Siguiente cancion
+  void nextTrack() {
+    if (_queue.isEmpty) return;
+    if (_repeatMode == RepeatMode.single) {
+      // Repetir misma cancion
+      if (_currentTrack != null) playTrack(_currentTrack!);
+      return;
+    }
+    if (_currentIndex < _queue.length - 1) {
+      _currentIndex++;
+      playTrack(_queue[_currentIndex]);
+    } else if (_repeatMode == RepeatMode.list) {
+      _currentIndex = 0;
+      playTrack(_queue[_currentIndex]);
+    }
+  }
+
+  // Cancion anterior
+  void previousTrack() {
+    if (_queue.isEmpty) return;
+    // Si llevamos mas de 3s, reiniciar la cancion actual
+    if (_currentTime > 3) {
+      seekTo(0);
+      return;
+    }
+    if (_currentIndex > 0) {
+      _currentIndex--;
+      playTrack(_queue[_currentIndex]);
+    } else if (_repeatMode == RepeatMode.list) {
+      _currentIndex = _queue.length - 1;
+      playTrack(_queue[_currentIndex]);
+    }
+  }
+
+  // Buscar posicion en la cancion
+  void seekTo(double seconds) {
+    if (!isConnected) return;
+    _currentTime = seconds;
+    notifyListeners();
+    _socketService.seekTo(seconds);
+  }
+
+  // Cambiar modo de repeticion
+  void toggleRepeatMode() {
+    switch (_repeatMode) {
+      case RepeatMode.off:
+        _repeatMode = RepeatMode.list;
+        break;
+      case RepeatMode.list:
+        _repeatMode = RepeatMode.single;
+        break;
+      case RepeatMode.single:
+        _repeatMode = RepeatMode.off;
+        break;
+    }
+    notifyListeners();
+  }
+
+  // Agregar a la cola
+  void addToQueue(TrackInfo track) {
+    _queue.add(track);
+    notifyListeners();
+  }
+
+  // Eliminar de la cola
+  void removeFromQueue(int index) {
+    if (index < 0 || index >= _queue.length) return;
+    if (index == _currentIndex) return; // No eliminar cancion actual
+    _queue.removeAt(index);
+    if (index < _currentIndex) _currentIndex--;
+    notifyListeners();
+  }
+
+  // Cuando termina una cancion
+  void _onTrackEnded() {
+    if (_repeatMode == RepeatMode.single && _currentTrack != null) {
+      playTrack(_currentTrack!);
+    } else {
+      nextTrack();
+    }
   }
 
   void setMusicVolume(double value) {
