@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
 contextBridge.exposeInMainWorld('electron', {
+  process: { versions: process.versions },
   // Methods to send to Main
   pairResponse: (deviceId, accepted) => ipcRenderer.send('PAIR_RESPONSE', { deviceId, accepted }),
   minimizeApp: () => ipcRenderer.send('MINIMIZE_APP'),

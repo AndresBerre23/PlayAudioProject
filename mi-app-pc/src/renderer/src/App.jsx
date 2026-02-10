@@ -1,9 +1,13 @@
 import { useEffect, useState } from 'react'
 import Versions from './components/Versions'
+import Reproductor from './components/Reproductor'
 
 function App() {
   const [ip, setIp] = useState('Obteniendo IP...')
   const [status, setStatus] = useState('Esperando conexión...')
+  const [musicUrl, setMusicUrl] = useState(null)
+  const [isPlaying, setIsPlaying] = useState(false)
+  const [volume, setVolume] = useState(50)
 
   useEffect(() => {
     // Escuchar IP
@@ -29,6 +33,31 @@ function App() {
       })
     }
 
+    // Escuchar Eventos de Música
+    if (window.electron) {
+      if (window.electron.onMusicPlay) {
+        window.electron.onMusicPlay((url) => {
+          console.log('Reproduciendo:', url)
+          setMusicUrl(String(url).trim())
+          setIsPlaying(true)
+        })
+      }
+
+      if (window.electron.onMusicPause) {
+        window.electron.onMusicPause(() => {
+          console.log('Pausando música')
+          setIsPlaying(false)
+        })
+      }
+
+      if (window.electron.onSetMusicVolume) {
+        window.electron.onSetMusicVolume((vol) => {
+          console.log('Volumen:', vol)
+          setVolume(vol)
+        })
+      }
+    }
+
   }, [])
 
   return (
@@ -46,6 +75,12 @@ function App() {
         </div>
       </div>
       
+      <Reproductor 
+        url={musicUrl}
+        playing={isPlaying}
+        volume={volume}
+      />
+
       <Versions />
     </>
   )
