@@ -379,7 +379,197 @@ body {
   color: #fff;
 }
 
-.btn-accept:hover {
-  box-shadow: 0 0 20px rgba(0, 198, 255, 0.4);
+
+/* Brand Header & Logo */
+/* Brand Header & Logo */
+.brand-header {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  margin-bottom: 20px;
+  padding-top: 20px;
+  gap: 15px;
+}
+
+.logo-img-icon {
+  height: 60px;
+  filter: drop-shadow(0 0 10px rgba(0, 198, 255, 0.6));
+  animation: float 6s ease-in-out infinite;
+}
+
+@keyframes float {
+  0% {
+    transform: translateY(0px);
+  }
+
+  50% {
+    transform: translateY(-5px);
+  }
+
+  100% {
+    transform: translateY(0px);
+  }
+}
+
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1;
+}
+
+.brand-name {
+  font-family: 'Orbitron', sans-serif;
+  font-size: 2.2rem;
+  font-weight: 900;
+  color: #fff;
+  text-transform: uppercase;
+  letter-spacing: 2px;
+  text-shadow:
+    0 0 10px rgba(0, 198, 255, 0.5),
+    0 0 20px rgba(0, 198, 255, 0.3);
+  background: linear-gradient(180deg, #fff 0%, #a1e0ff 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.brand-subtitle {
+  font-family: 'Rajdhani', sans-serif;
+  font-size: 0.8rem;
+  color: #0072FF;
+  letter-spacing: 6px;
+  font-weight: 700;
+  margin-left: 2px;
+}
+
+/* Modal Styles */
+.modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: rgba(0, 0, 0, 0.85);
+  /* Darker backdrop */
+  backdrop-filter: blur(8px);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 1000;
+  animation: fadeIn 0.3s ease-out;
+}
+
+.modal-content.gamer-modal {
+  background: rgba(15, 15, 26, 0.95);
+  border: 1px solid #00C6FF;
+  padding: 40px;
+  border-radius: 16px;
+  box-shadow:
+    0 0 40px rgba(0, 198, 255, 0.2),
+    0 0 0 1px rgba(255, 255, 255, 0.1) inset;
+  text-align: center;
+  max-width: 400px;
+  width: 90%;
+  position: relative;
+  overflow: hidden;
+  animation: slideUp 0.3s ease-out;
+}
+
+.modal-content.gamer-modal::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 4px;
+  background: linear-gradient(90deg, #00C6FF, #0072FF);
+  box-shadow: 0 0 10px #00C6FF;
+}
+
+.modal-title {
+  font-family: 'Orbitron', sans-serif;
+  color: #fff;
+  font-size: 1.4rem;
+  margin-bottom: 20px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  text-shadow: 0 0 10px rgba(0, 198, 255, 0.5);
+}
+
+.modal-text {
+  color: #a0a0b0;
+  margin-bottom: 30px;
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+.modal-text strong {
+  color: #00C6FF;
+  font-weight: 600;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: center;
+  gap: 15px;
+}
+
+.gamer-btn {
+  padding: 12px 24px;
+  border: none;
+  border-radius: 8px;
+  font-family: 'Rajdhani', sans-serif;
+  font-weight: 700;
+  font-size: 1rem;
+  letter-spacing: 1px;
+  cursor: pointer;
+  text-transform: uppercase;
+  transition: all 0.2s ease;
+  position: relative;
+  overflow: hidden;
+}
+
+.gamer-btn.accept {
+  background: linear-gradient(135deg, #00C6FF 0%, #0072FF 100%);
+  color: #fff;
+  box-shadow: 0 4px 15px rgba(0, 198, 255, 0.3);
+}
+
+.gamer-btn.accept:hover {
   transform: translateY(-2px);
+  box-shadow: 0 6px 20px rgba(0, 198, 255, 0.5);
+}
+
+.gamer-btn.reject {
+  background: transparent;
+  border: 1px solid rgba(255, 69, 58, 0.5);
+  color: #ff453a;
+}
+
+.gamer-btn.reject:hover {
+  background: rgba(255, 69, 58, 0.1);
+  border-color: #ff453a;
+  box-shadow: 0 0 15px rgba(255, 69, 58, 0.2);
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes slideUp {
+  from {
+    transform: translateY(20px);
+    opacity: 0;
+  }
+
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
 }

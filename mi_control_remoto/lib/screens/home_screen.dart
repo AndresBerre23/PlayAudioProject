@@ -80,55 +80,74 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   Widget _buildHeader(BuildContext context, AudioProvider provider) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      child: Stack(
+        alignment: Alignment.center,
         children: [
-          Row(
-            children: [
-              const Icon(Icons.equalizer, color: Color(0xFF00C6FF), size: 28),
-              const SizedBox(width: 10),
-              Text(
-                'PlayAudio',
-                style: GoogleFonts.orbitron(
-                  color: Colors.white,
-                  fontSize: 24,
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: 2,
-                ),
-              ),
-            ],
-          ),
-          // Botón Perfil
-          Container(
-            decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.05),
-              shape: BoxShape.circle,
-              border: Border.all(color: Colors.white.withOpacity(0.1)),
+          // Logo a la Izquierda
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Image.asset(
+              'assets/LogoSinTexto.PNG',
+              height: 40,
+              fit: BoxFit.contain,
             ),
-            child: IconButton(
-              icon: provider.isLoggedIn 
-                ? (provider.userAvatar.isNotEmpty
-                    ? CircleAvatar(backgroundImage: NetworkImage(provider.userAvatar), radius: 16)
-                    : const CircleAvatar(radius: 16, child: Icon(Icons.person, size: 20)))
-                : const Icon(Icons.person_outline, color: Color(0xFF00C6FF)),
-              onPressed: () {
-                if (provider.isLoggedIn) {
-                  showDialog(context: context, builder: (_) => AlertDialog(
-                    backgroundColor: const Color(0xFF1A1A2E),
-                    title: const Text('Cerrar Sesión', style: TextStyle(color: Colors.white)),
-                    content: Text('¿Desconectar de ${provider.userName}?', style: const TextStyle(color: Colors.white70)),
-                    actions: [
-                      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
-                      TextButton(onPressed: () {
-                        provider.signOut();
-                        Navigator.pop(context);
-                      }, child: const Text('Salir', style: TextStyle(color: Colors.redAccent)))
-                    ],
-                  ));
-                } else {
-                  provider.signInWithGoogle();
-                }
-              },
+          ),
+
+          // Título Centrado (Solo Texto)
+          Align(
+            alignment: Alignment.center,
+            child: Text(
+              'PlayAudio',
+              style: GoogleFonts.orbitron(
+                color: Colors.white,
+                fontSize: 24,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 2,
+                shadows: [
+                  const BoxShadow(
+                    color: Color(0xFF00C6FF),
+                    blurRadius: 10,
+                    offset: Offset(0, 0),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          
+          // Botón Perfil (Alineado a la derecha)
+          Align(
+            alignment: Alignment.centerRight,
+            child: Container(
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.05),
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white.withOpacity(0.1)),
+              ),
+              child: IconButton(
+                icon: provider.isLoggedIn 
+                  ? (provider.userAvatar.isNotEmpty
+                      ? CircleAvatar(backgroundImage: NetworkImage(provider.userAvatar), radius: 16)
+                      : const CircleAvatar(radius: 16, child: Icon(Icons.person, size: 20)))
+                  : const Icon(Icons.person_outline, color: Color(0xFF00C6FF)),
+                onPressed: () {
+                  if (provider.isLoggedIn) {
+                    showDialog(context: context, builder: (_) => AlertDialog(
+                      backgroundColor: const Color(0xFF1A1A2E),
+                      title: const Text('Cerrar Sesión', style: TextStyle(color: Colors.white)),
+                      content: Text('¿Desconectar de ${provider.userName}?', style: const TextStyle(color: Colors.white70)),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
+                        TextButton(onPressed: () {
+                          provider.signOut();
+                          Navigator.pop(context);
+                        }, child: const Text('Salir', style: TextStyle(color: Colors.redAccent)))
+                      ],
+                    ));
+                  } else {
+                    provider.signInWithGoogle();
+                  }
+                },
+              ),
             ),
           ),
         ],

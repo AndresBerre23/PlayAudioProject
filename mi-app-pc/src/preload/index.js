@@ -9,12 +9,36 @@ contextBridge.exposeInMainWorld('electron', {
   closeApp: () => ipcRenderer.send('CLOSE_APP'),
 
   // Methods to listen from Main
-  onSetIp: (callback) => ipcRenderer.on('SET_IP', (_, ip) => callback(ip)),
-  onPairRequest: (callback) => ipcRenderer.on('PAIR_REQUEST_UI', (_, data) => callback(data)),
-  onClientConnected: (callback) => ipcRenderer.on('CLIENT_CONNECTED', () => callback()),
+  onSetIp: (callback) => {
+    const listener = (_, ip) => callback(ip)
+    ipcRenderer.on('SET_IP', listener)
+    return () => ipcRenderer.removeListener('SET_IP', listener)
+  },
+  onPairRequest: (callback) => {
+    const listener = (_, data) => callback(data)
+    ipcRenderer.on('PAIR_REQUEST_UI', listener)
+    return () => ipcRenderer.removeListener('PAIR_REQUEST_UI', listener)
+  },
+  onClientConnected: (callback) => {
+    const listener = () => callback()
+    ipcRenderer.on('CLIENT_CONNECTED', listener)
+    return () => ipcRenderer.removeListener('CLIENT_CONNECTED', listener)
+  },
   
   // Music controls (if needed for UI feedback)
-  onMusicPlay: (callback) => ipcRenderer.on('MUSIC_PLAY', (_, url) => callback(url)),
-  onMusicPause: (callback) => ipcRenderer.on('MUSIC_PAUSE', () => callback()),
-  onSetMusicVolume: (callback) => ipcRenderer.on('SET_MUSIC_VOLUME', (_, val) => callback(val)),
+  onMusicPlay: (callback) => {
+    const listener = (_, url) => callback(url)
+    ipcRenderer.on('MUSIC_PLAY', listener)
+    return () => ipcRenderer.removeListener('MUSIC_PLAY', listener)
+  },
+  onMusicPause: (callback) => {
+    const listener = () => callback()
+    ipcRenderer.on('MUSIC_PAUSE', listener)
+    return () => ipcRenderer.removeListener('MUSIC_PAUSE', listener)
+  },
+  onSetMusicVolume: (callback) => {
+    const listener = (_, val) => callback(val)
+    ipcRenderer.on('SET_MUSIC_VOLUME', listener)
+    return () => ipcRenderer.removeListener('SET_MUSIC_VOLUME', listener)
+  },
 })

@@ -44,9 +44,9 @@ function createWindow() {
     show: false,
     frame: false,
     transparent: false, // Desactivado para mejor rendimiento en pantalla completa
-    alwaysOnTop: true,
+    alwaysOnTop: false,
     autoHideMenuBar: true,
-    ...(process.platform === 'linux' ? { icon } : {}),
+    icon,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: false,
