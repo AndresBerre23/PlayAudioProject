@@ -1,6 +1,8 @@
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 import '../providers/audio_provider.dart';
 import '../widgets/cola_reproduccion_sheet.dart';
 
@@ -13,6 +15,23 @@ class PlayerScreen extends StatefulWidget {
 }
 
 class _PlayerScreenState extends State<PlayerScreen> {
+  bool _videoFondoActivo = false;
+  WebViewController? _webController;
+  String? _videoIdActual;
+
+  // Cargar video en WebView
+  void _cargarVideoFondo(String videoId) {
+    if (_videoIdActual == videoId && _webController != null) return;
+    _videoIdActual = videoId;
+    final controller = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(const Color(0xFF0F0F1A))
+      ..loadRequest(Uri.parse(
+        'https://www.youtube.com/embed/$videoId?autoplay=1&mute=1&controls=0&showinfo=0&loop=1&playlist=$videoId&playsinline=1',
+      ));
+    setState(() => _webController = controller);
+  }
+
   // Mostrar SnackBar con feedback
   void _mostrarFeedback(String mensaje, {IconData? icono}) {
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
@@ -72,8 +91,27 @@ class _PlayerScreenState extends State<PlayerScreen> {
           backgroundColor: const Color(0xFF0F0F1A),
           body: Stack(
             children: [
-              // Fondo con thumbnail borroso
-              if (thumbnail.isNotEmpty)
+              // Fondo con video real (WebView) o thumbnail segun toggle
+              if (_videoFondoActivo && _webController != null)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: Transform.scale(
+                      scale: 2.0,
+                      child: WebViewWidget(controller: _webController!),
+                    ),
+                  ),
+                ),
+              if (_videoFondoActivo && _webController != null)
+                Positioned.fill(
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 25, sigmaY: 25),
+                    child: Container(
+                      color: const Color(0xFF0F0F1A).withOpacity(0.4),
+                    ),
+                  ),
+                ),
+              // Fondo con thumbnail (solo si video fondo desactivado)
+              if (!_videoFondoActivo && thumbnail.isNotEmpty)
                 Positioned.fill(
                   child: Opacity(
                     opacity: 0.15,
@@ -88,16 +126,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
               // Gradiente sobre el fondo
               Positioned.fill(
                 child: Container(
-                  decoration: const BoxDecoration(
+                  decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
-                      colors: [
-                        Colors.transparent,
-                        Color(0xFF0F0F1A),
-                        Color(0xFF0F0F1A),
-                      ],
-                      stops: [0.0, 0.4, 1.0],
+                      colors: _videoFondoActivo
+                          ? [
+                              Colors.transparent,
+                              const Color(0xFF0F0F1A).withOpacity(0.3),
+                              const Color(0xFF0F0F1A).withOpacity(0.7),
+                            ]
+                          : [
+                              Colors.transparent,
+                              const Color(0xFF0F0F1A),
+                              const Color(0xFF0F0F1A),
+                            ],
+                      stops: const [0.0, 0.4, 1.0],
                     ),
                   ),
                 ),
@@ -158,7 +202,57 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ),
           ),
           const Spacer(),
-          const SizedBox(width: 48),
+          // Toggle video fondo
+          GestureDetector(
+            onTap: () {
+              setState(() => _videoFondoActivo = !_videoFondoActivo);
+              if (_videoFondoActivo) {
+                final videoId = provider.currentTrack?.videoId ?? '';
+                if (videoId.isNotEmpty) _cargarVideoFondo(videoId);
+              }
+              _mostrarFeedback(
+                _videoFondoActivo ? 'Video fondo activado' : 'Video fondo desactivado',
+                icono: Icons.wallpaper,
+              );
+            },
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: _videoFondoActivo
+                      ? const Color(0xFF00C6FF)
+                      : Colors.white24,
+                ),
+                color: _videoFondoActivo
+                    ? const Color(0xFF00C6FF).withOpacity(0.15)
+                    : Colors.transparent,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.wallpaper,
+                    color: _videoFondoActivo
+                        ? const Color(0xFF00C6FF)
+                        : Colors.white38,
+                    size: 16,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    _videoFondoActivo ? 'ON' : 'OFF',
+                    style: GoogleFonts.rajdhani(
+                      color: _videoFondoActivo
+                          ? const Color(0xFF00C6FF)
+                          : Colors.white38,
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ],
       ),
     );

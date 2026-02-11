@@ -2,17 +2,17 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
 import './Reproductor.css'
 
-function Reproductor({ url, playing, volume }) {
+function Reproductor({ url, playing, volume, queue, onVideoIdChange }) {
   const playerRef = useRef(null)
   const containerRef = useRef(null)
   const [apiReady, setApiReady] = useState(false)
   const [videoId, setVideoId] = useState(null)
+  const [thumbnail, setThumbnail] = useState(null)
   const progressIntervalRef = useRef(null)
 
   // Extraer ID del video
   useEffect(() => {
     if (url) {
-      // Remover timestamp de repeat single
       const cleanUrl = url.replace(/#t=\d+$/, '')
       const idMatch = cleanUrl.match(
         /(?:youtube\.com\/(?:[^/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?/\s]{11})/
@@ -20,13 +20,20 @@ function Reproductor({ url, playing, volume }) {
       const newId = idMatch ? idMatch[1] : null
       if (newId && newId !== videoId) {
         setVideoId(newId)
+        setThumbnail(`https://img.youtube.com/vi/${newId}/hqdefault.jpg`)
+        if (onVideoIdChange) onVideoIdChange(newId)
       } else if (newId && newId === videoId && playerRef.current) {
-        // Mismo video (repeat single): reiniciar desde el inicio
+        // Mismo video (repeat single): reiniciar
         if (playerRef.current.seekTo) {
           playerRef.current.seekTo(0, true)
           playerRef.current.playVideo()
         }
       }
+    } else {
+      // Sin URL = limpiar
+      setVideoId(null)
+      setThumbnail(null)
+      if (onVideoIdChange) onVideoIdChange(null)
     }
   }, [url])
 
@@ -43,7 +50,7 @@ function Reproductor({ url, playing, volume }) {
     }
   }, [])
 
-  // Enviar progreso al main process cada segundo
+  // Polling de progreso
   const iniciarPollingProgreso = useCallback(() => {
     if (progressIntervalRef.current) clearInterval(progressIntervalRef.current)
     progressIntervalRef.current = setInterval(() => {
@@ -53,7 +60,7 @@ function Reproductor({ url, playing, volume }) {
           const currentTime = player.getCurrentTime()
           const duration = player.getDuration()
           const videoData = player.getVideoData ? player.getVideoData() : {}
-          const thumbnail = videoId
+          const thumb = videoId
             ? `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`
             : ''
           if (window.electron && window.electron.sendMusicProgress) {
@@ -61,7 +68,7 @@ function Reproductor({ url, playing, volume }) {
               currentTime,
               duration,
               title: videoData.title || '',
-              thumbnail
+              thumbnail: thumb
             })
           }
         } catch (e) {
@@ -71,7 +78,6 @@ function Reproductor({ url, playing, volume }) {
     }, 1000)
   }, [videoId])
 
-  // Detener polling
   const detenerPollingProgreso = useCallback(() => {
     if (progressIntervalRef.current) {
       clearInterval(progressIntervalRef.current)
@@ -79,12 +85,11 @@ function Reproductor({ url, playing, volume }) {
     }
   }, [])
 
-  // Limpiar al desmontar
   useEffect(() => {
     return () => detenerPollingProgreso()
   }, [detenerPollingProgreso])
 
-  // Inicializar / Actualizar Player
+  // Inicializar / Actualizar Player (iframe oculto)
   useEffect(() => {
     if (apiReady && videoId && containerRef.current) {
       if (!playerRef.current) {
@@ -95,8 +100,8 @@ function Reproductor({ url, playing, volume }) {
           playerVars: {
             'playsinline': 1,
             'autoplay': 1,
-            'controls': 1,
-            'showinfo': 1,
+            'controls': 0,
+            'showinfo': 0,
             'origin': window.location.origin
           },
           events: {
@@ -106,20 +111,13 @@ function Reproductor({ url, playing, volume }) {
               iniciarPollingProgreso()
             },
             'onStateChange': (event) => {
-              // Estado 0 = finalizado
               if (event.data === 0) {
                 if (window.electron && window.electron.sendMusicEnded) {
                   window.electron.sendMusicEnded()
                 }
               }
-              // Estado 1 = reproduciendo
-              if (event.data === 1) {
-                iniciarPollingProgreso()
-              }
-              // Estado 2 = pausado
-              if (event.data === 2) {
-                detenerPollingProgreso()
-              }
+              if (event.data === 1) iniciarPollingProgreso()
+              if (event.data === 2) detenerPollingProgreso()
             }
           }
         })
@@ -132,7 +130,7 @@ function Reproductor({ url, playing, volume }) {
     }
   }, [apiReady, videoId])
 
-  // Controlar Play/Pause
+  // Play/Pause
   useEffect(() => {
     if (playerRef.current && playerRef.current.playVideo) {
       if (playing) {
@@ -145,14 +143,14 @@ function Reproductor({ url, playing, volume }) {
     }
   }, [playing])
 
-  // Controlar Volumen
+  // Volumen
   useEffect(() => {
     if (playerRef.current && playerRef.current.setVolume) {
       playerRef.current.setVolume(volume)
     }
   }, [volume])
 
-  // Escuchar comando seek
+  // Seek
   useEffect(() => {
     if (window.electron && window.electron.onMusicSeek) {
       const cleanup = window.electron.onMusicSeek((seconds) => {
@@ -164,21 +162,75 @@ function Reproductor({ url, playing, volume }) {
     }
   }, [])
 
+  // Titulo actual de la cola
+  const cancionActual = queue && queue.length > 0
+    ? queue.find((t) => t.url === url?.replace(/#t=\d+$/, '')) || queue[0]
+    : null
+
   return (
-    <div className="player-card">
-      <div className="player-wrapper">
+    <div className="reproductor-redesign">
+      {/* Iframe oculto (solo audio) */}
+      <div className="yt-iframe-hidden">
         <div ref={containerRef} id="youtube-player"></div>
       </div>
-      <div className="now-playing-info">
-        <div className="status-indicator">
-          <span className={`status-dot ${playing ? 'active' : ''}`}></span>
-          <span className="status-text">{playing ? 'REPRODUCIENDO' : 'PAUSADO'}</span>
+
+      {/* Portada */}
+      <div className="portada-section">
+        {thumbnail ? (
+          <img
+            src={thumbnail}
+            alt="Portada"
+            className="portada-img"
+          />
+        ) : (
+          <div className="portada-placeholder">
+            <span className="portada-icon">&#9835;</span>
+            <span className="portada-text">SIN REPRODUCCION</span>
+          </div>
+        )}
+        {/* Indicador de estado */}
+        <div className="portada-status">
+          <span className={`portada-dot ${playing ? 'active' : ''}`}></span>
+          <span className="portada-status-text">
+            {playing ? 'REPRODUCIENDO' : (thumbnail ? 'PAUSADO' : 'ESPERANDO')}
+          </span>
         </div>
-        <div className="track-placeholder">
-          <div className="fake-bar"></div>
-          <div className="fake-bar short"></div>
-        </div>
+        {cancionActual && (
+          <div className="portada-track-info">
+            <span className="portada-track-title">{cancionActual.title}</span>
+            <span className="portada-track-author">{cancionActual.author}</span>
+          </div>
+        )}
       </div>
+
+      {/* Cola de Reproduccion */}
+      <div className="cola-section">
+        <h3 className="cola-title">COLA DE REPRODUCCION ({queue ? queue.length : 0})</h3>
+        {queue && queue.length > 0 ? (
+          <div className="cola-list">
+            {queue.map((track, index) => (
+              <div
+                key={index}
+                className={`cola-item ${track.url === url?.replace(/#t=\d+$/, '') ? 'cola-item-active' : ''}`}
+              >
+                <img
+                  src={track.thumbnailUrl || `https://img.youtube.com/vi/${track.videoId}/default.jpg`}
+                  alt=""
+                  className="cola-item-thumb"
+                />
+                <div className="cola-item-info">
+                  <span className="cola-item-title">{track.title}</span>
+                  <span className="cola-item-author">{track.author}</span>
+                </div>
+                <span className="cola-item-index">{index + 1}</span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="cola-empty">Cola vacia</div>
+        )}
+      </div>
+
     </div>
   )
 }

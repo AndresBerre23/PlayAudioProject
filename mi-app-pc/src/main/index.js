@@ -141,6 +141,18 @@ setInterval(async () => {
   }
 }, 1000)
 
+// --- Estado de la App (Clientes y Cola) ---
+function sendAppStatus() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    const status = {
+      connectedClients: wss.clients.size,
+      queueSize: currentQueue.length,
+      queue: currentQueue // Cola completa para mostrar en UI
+    }
+    mainWindow.webContents.send('APP_STATUS', status)
+  }
+}
+
 // --- Dispositivos de Confianza ---
 let TRUSTED_FILE = ''
 
@@ -191,6 +203,13 @@ wss.on('connection', async (ws, req) => {
   const clientTag = req.socket.remoteAddress
   console.log(`[WS] Nueva conexión desde: ${clientTag}`)
   ws.isPaired = false
+  
+  sendAppStatus() // Actualizar UI con nuevo cliente
+
+  ws.on('close', () => {
+    console.log(`[WS] Cliente desconectado: ${clientTag}`)
+    sendAppStatus() // Actualizar UI al desconectar
+  })
 
   ws.on('message', async (message) => {
     try {
@@ -271,6 +290,7 @@ wss.on('connection', async (ws, req) => {
          // Telefono envia cola actual
          currentQueue = data.queue || []
          // console.log(`[QUEUE] Sincronizada: ${currentQueue.length} items`)
+         sendAppStatus() // Actualizar UI con nueva cola
       } else if (data.type === 'GET_QUEUE') {
          // Telefono solicita cola al conectar
          ws.send(JSON.stringify({ type: 'RESTORE_QUEUE', queue: currentQueue }))
@@ -298,15 +318,28 @@ let currentQueue = []
 // IPC para desconectar dispositivo desde UI
 ipcMain.on('DISCONNECT_DEVICE', () => {
   console.log('[UI] Solicitud de desconexion de todos los dispositivos')
-  currentQueue = [] // Limpiar cola al desconectar manualmente
   
-  // Cerrar todas las conexiones WebSocket activas
+  // 1. Detener musica y limpiar reproductor
+  if (mainWindow) {
+    mainWindow.webContents.send('MUSIC_PAUSE')
+    mainWindow.webContents.send('MUSIC_STOP') // Limpiar video/portada
+  }
+
+  // 2. Limpiar cola
+  currentQueue = [] 
+  
+  // 3. Notificar y desconectar clientes
   wss.clients.forEach((client) => {
-    client.send(JSON.stringify({ type: 'FORCE_DISCONNECT' }))
-    client.close()
+    if (client.readyState === 1) { // OPEN
+      client.send(JSON.stringify({ type: 'FORCE_DISCONNECT' }))
+      client.close()
+    }
   })
   
+  // 4. Actualizar UI
+  sendAppStatus()
   if (mainWindow) mainWindow.webContents.send('CLIENT_DISCONNECTED')
+  
   console.log('[WS] Todos los clientes desconectados y cola limpia.')
 })
 

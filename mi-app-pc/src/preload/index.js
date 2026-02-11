@@ -42,6 +42,11 @@ contextBridge.exposeInMainWorld('electron', {
     ipcRenderer.on('MUSIC_PAUSE', listener)
     return () => ipcRenderer.removeListener('MUSIC_PAUSE', listener)
   },
+  onMusicStop: (callback) => {
+    const listener = () => callback()
+    ipcRenderer.on('MUSIC_STOP', listener)
+    return () => ipcRenderer.removeListener('MUSIC_STOP', listener)
+  },
   onSetMusicVolume: (callback) => {
     const listener = (_, val) => callback(val)
     ipcRenderer.on('SET_MUSIC_VOLUME', listener)
@@ -61,6 +66,11 @@ contextBridge.exposeInMainWorld('electron', {
     const listener = () => callback()
     ipcRenderer.on('APP_RESTORED', listener)
     return () => ipcRenderer.removeListener('APP_RESTORED', listener)
+  },
+  onAppStatus: (callback) => {
+    const listener = (_, status) => callback(status)
+    ipcRenderer.on('APP_STATUS', listener)
+    return () => ipcRenderer.removeListener('APP_STATUS', listener)
   },
 })
 

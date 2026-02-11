@@ -102,7 +102,24 @@ class AudioProvider with ChangeNotifier {
   }
 
   Future<void> _init() async {
-    await tryRestoreSession();
+    // Iniciar ambas tareas en paralelo (no awaitamos tryRestoreSession para no bloquear checkAutoConnect)
+    tryRestoreSession();
+    _checkAutoConnect();
+  }
+
+  // Auto-conectar si hay IP guardada
+  Future<void> _checkAutoConnect() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final lastIp = prefs.getString('last_ip');
+      if (lastIp != null && lastIp.isNotEmpty) {
+        debugPrint('Auto-conectando a ultima IP: $lastIp');
+        // Usamos connect directamente
+        connect(lastIp);
+      }
+    } catch (e) {
+      debugPrint('Error en auto-connect: $e');
+    }
   }
 
   Future<void> tryRestoreSession() async {
@@ -118,6 +135,13 @@ class AudioProvider with ChangeNotifier {
   }
 
   void startDiscovery() {
+    // Si ya estamos conectados o intentando conectar, no interrumpir
+    if (_status == ConnectionStatus.connected || 
+        _status == ConnectionStatus.connecting || 
+        _status == ConnectionStatus.waitingForApproval) {
+      return;
+    }
+
     _foundDevices.clear();
     _status = ConnectionStatus.searching;
     notifyListeners();
@@ -170,7 +194,7 @@ class AudioProvider with ChangeNotifier {
       }
       
       _socketService.requestPairing(deviceName);
-      _saveSettings(ip); // Guardar IP para futuro uso rápido
+      saveSettings(ip); // Guardar IP para futuro uso rápido
       
       // Pedir cola actual al PC por si ya hay una sesión activa
       Future.delayed(const Duration(milliseconds: 500), () {
@@ -613,10 +637,7 @@ class AudioProvider with ChangeNotifier {
     _socketService.setMusicVolume(value);
   }
 
-  Future<void> _saveSettings(String ip) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('server_ip', ip);
-  }
+
   
   // Alternar autoplay sugeridas
   void toggleAutoplaySugeridas() {
@@ -764,5 +785,11 @@ class AudioProvider with ChangeNotifier {
     }).toList();
     
     _socketService.syncQueue(queueData);
+  }
+
+  // Guardar IP en preferencias
+  Future<void> saveSettings(String ip) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('last_ip', ip);
   }
 }

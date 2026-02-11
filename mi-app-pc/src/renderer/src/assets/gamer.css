@@ -18,6 +18,19 @@ body {
   background: #0F0F1A;
 }
 
+/* Cuando video fondo activo, fondo transparente */
+.dashboard-container.video-fondo-activo {
+  background: transparent;
+}
+
+.dashboard-container.video-fondo-activo .gamer-bg {
+  display: none;
+}
+
+.dashboard-container.video-fondo-activo .decoration-orb {
+  display: none;
+}
+
 .gamer-bg {
   position: absolute;
   inset: 0;

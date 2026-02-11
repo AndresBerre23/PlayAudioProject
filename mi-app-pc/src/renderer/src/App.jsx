@@ -21,6 +21,13 @@ function App() {
   /* Modo Juego (Optimizacion) */
   const [isMinimized, setIsMinimized] = useState(false)
 
+  /* Estado General App (Clientes, Cola) */
+  const [appStatus, setAppStatus] = useState({ connectedClients: 0, queueSize: 0, queue: [] })
+
+  /* Video Fondo */
+  const [videoFondoActivo, setVideoFondoActivo] = useState(false)
+  const [currentVideoId, setCurrentVideoId] = useState(null)
+
   useEffect(() => {
     // Arrays de limpieza
     const cleanups = []
@@ -90,6 +97,21 @@ function App() {
       }))
     }
 
+    // Escuchar Estado App
+    if (window.electron && window.electron.onAppStatus) {
+      cleanups.push(window.electron.onAppStatus((newStatus) => {
+        setAppStatus(newStatus)
+      }))
+    }
+
+    // Escuchar Music Stop (Limpiar reproductor)
+    if (window.electron && window.electron.onMusicStop) {
+      cleanups.push(window.electron.onMusicStop(() => {
+        setMusicUrl(null)
+        setIsPlaying(false)
+      }))
+    }
+
     // Cleanup function
     return () => {
       cleanups.forEach(cleanup => cleanup && cleanup())
@@ -123,7 +145,7 @@ function App() {
   }
 
   return (
-    <div className={`dashboard-container ${isMinimized ? 'optimized-mode' : ''}`}>
+    <div className={`dashboard-container ${isMinimized ? 'optimized-mode' : ''} ${videoFondoActivo && currentVideoId ? 'video-fondo-activo' : ''}`}>
       {/* Optimization Hint */}
       {!isMinimized && (
         <div className="optimization-hint">
@@ -134,6 +156,18 @@ function App() {
       <div className="gamer-bg"></div>
       <div className="decoration-orb orb-1"></div>
       <div className="decoration-orb orb-2"></div>
+
+      {/* Video Fondo (capa blur global en toda la pantalla) */}
+      {videoFondoActivo && currentVideoId && (
+        <div className="video-fondo-layer">
+          <iframe
+            src={`https://www.youtube.com/embed/${currentVideoId}?autoplay=1&mute=1&controls=0&showinfo=0&loop=1&playlist=${currentVideoId}`}
+            className="video-fondo-iframe"
+            allow="autoplay"
+            title="Video Fondo"
+          />
+        </div>
+      )}
 
       {/* Top Bar: Logo & Controls */}
       <div className="top-bar">
@@ -198,35 +232,59 @@ function App() {
               &#9881; DISPOSITIVOS DE CONFIANZA
             </button>
             
-            <button
-               className="disconnect-btn"
-               style={{ marginTop: '10px', width: '100%', padding: '10px', background: 'rgba(255, 59, 48, 0.1)', color: '#ff3b30', border: '1px solid rgba(255, 59, 48, 0.3)', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold' }}
-               onClick={() => {
-                 if(window.confirm('¿Seguro que deseas desconectar todos los dispositivos y borrar la cola?')) {
-                   window.electron.disconnectDevice()
-                 }
-               }}
-            >
-              &#9888; DESCONECTAR TODO
-            </button>
+            {/* Boton Desconectar Todo */}
+            {appStatus.connectedClients > 0 && (
+              <button
+                className="disconnect-btn"
+                style={{ marginTop: '10px', width: '100%', padding: '10px', background: 'rgba(255, 59, 48, 0.1)', color: '#ff3b30', border: '1px solid rgba(255, 59, 48, 0.3)', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold' }}
+                onClick={() => {
+                  if(window.confirm('Desconectar todos los dispositivos y limpiar cola?')) {
+                    window.electron.disconnectDevice()
+                  }
+                }}
+              >
+                DESCONECTAR TODO ({appStatus.connectedClients})
+              </button>
+            )}
           </div>
         </div>
 
         {/* Right Column: Player */}
         <div className="player-column">
           <div className="card player-card-container">
-            <h2 className="card-title">REPRODUCTOR ACTIVO</h2>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
+              <h2 className="card-title" style={{ margin: 0, borderBottom: 'none', paddingBottom: 0 }}>REPRODUCTOR ACTIVO</h2>
+              <button
+                onClick={() => setVideoFondoActivo(!videoFondoActivo)}
+                style={{
+                  padding: '6px 14px',
+                  borderRadius: '20px',
+                  border: `1px solid ${videoFondoActivo ? 'rgba(0, 198, 255, 0.5)' : 'rgba(255, 255, 255, 0.15)'}`,
+                  background: videoFondoActivo ? 'rgba(0, 198, 255, 0.15)' : 'rgba(255, 255, 255, 0.05)',
+                  color: videoFondoActivo ? '#00C6FF' : 'rgba(255, 255, 255, 0.5)',
+                  cursor: 'pointer',
+                  fontSize: '0.7rem',
+                  fontFamily: "'Orbitron', sans-serif",
+                  letterSpacing: '1px',
+                  transition: 'all 0.2s ease'
+                }}
+              >
+                VIDEO FONDO {videoFondoActivo ? 'ON' : 'OFF'}
+              </button>
+            </div>
             <Reproductor 
               url={musicUrl}
               playing={isPlaying}
               volume={volume}
+              queue={appStatus.queue || []}
+              onVideoIdChange={(id) => setCurrentVideoId(id)}
             />
           </div>
         </div>
 
       </div>
 
-  // Versions removed as per user request
+      {/* Versions removed as per user request */}
 
       {/* Custom Pairing Modal */}
       {showModal && pairingData && (
