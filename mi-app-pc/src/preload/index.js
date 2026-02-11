@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('electron', {
   // Dispositivos de confianza
   getTrustedDevices: () => ipcRenderer.invoke('GET_TRUSTED_DEVICES'),
   removeTrustedDevice: (name) => ipcRenderer.invoke('REMOVE_TRUSTED_DEVICE', name),
+  disconnectDevice: () => ipcRenderer.send('DISCONNECT_DEVICE'),
 
   // Listeners desde Main
   onSetIp: (callback) => {

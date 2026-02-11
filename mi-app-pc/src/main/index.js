@@ -265,6 +265,20 @@ wss.on('connection', async (ws, req) => {
          if (mainWindow) mainWindow.webContents.send('SET_MUSIC_VOLUME', data.value)
       } else if (data.type === 'MUSIC_SEEK') {
          if (mainWindow) mainWindow.webContents.send('MUSIC_SEEK', data.value)
+      
+      // --- Gestion de Cola y Desconexion ---
+      } else if (data.type === 'SYNC_QUEUE') {
+         // Telefono envia cola actual
+         currentQueue = data.queue || []
+         // console.log(`[QUEUE] Sincronizada: ${currentQueue.length} items`)
+      } else if (data.type === 'GET_QUEUE') {
+         // Telefono solicita cola al conectar
+         ws.send(JSON.stringify({ type: 'RESTORE_QUEUE', queue: currentQueue }))
+         console.log(`[QUEUE] Enviada al dispositivo: ${currentQueue.length} items`)
+      } else if (data.type === 'DISCONNECT_CLIENT') {
+         // Telefono solicita desconexion (opcional, xq el socket close ya lo maneja)
+         console.log('[WS] Cliente solicito desconexion')
+         ws.close()
       }
 
     } catch (e) {
@@ -276,6 +290,24 @@ wss.on('connection', async (ws, req) => {
   const vol = await loudness.getVolume()
   const muted = await loudness.getMuted()
   ws.send(JSON.stringify({ type: 'STATE_CHANGED', volume: vol, muted: muted }))
+})
+
+// Variables globales para la cola
+let currentQueue = []
+
+// IPC para desconectar dispositivo desde UI
+ipcMain.on('DISCONNECT_DEVICE', () => {
+  console.log('[UI] Solicitud de desconexion de todos los dispositivos')
+  currentQueue = [] // Limpiar cola al desconectar manualmente
+  
+  // Cerrar todas las conexiones WebSocket activas
+  wss.clients.forEach((client) => {
+    client.send(JSON.stringify({ type: 'FORCE_DISCONNECT' }))
+    client.close()
+  })
+  
+  if (mainWindow) mainWindow.webContents.send('CLIENT_DISCONNECTED')
+  console.log('[WS] Todos los clientes desconectados y cola limpia.')
 })
 
 // IPC para responder al emparejamiento desde la UI

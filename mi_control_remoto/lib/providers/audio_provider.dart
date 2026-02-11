@@ -1,13 +1,23 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
-import 'package:web_socket_channel/web_socket_channel.dart';
+
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 import '../models/track_info.dart';
 import '../services/discovery_service.dart';
 import '../services/socket_service.dart';
 import '../services/youtube_service.dart';
+
+// Modelo simple para Playlists en UI
+class Playlist {
+  final String id;
+  final String title;
+  final String author;
+  final String thumbnailUrl;
+
+  Playlist(this.id, this.title, this.author, this.thumbnailUrl);
+}
 
 enum ConnectionStatus { disconnected, searching, connecting, waitingForApproval, connected, rejected }
 enum RepeatMode { off, list, single }
@@ -161,6 +171,13 @@ class AudioProvider with ChangeNotifier {
       
       _socketService.requestPairing(deviceName);
       _saveSettings(ip); // Guardar IP para futuro uso rápido
+      
+      // Pedir cola actual al PC por si ya hay una sesión activa
+      Future.delayed(const Duration(milliseconds: 500), () {
+        if (_status == ConnectionStatus.waitingForApproval || _status == ConnectionStatus.connected) {
+           _socketService.getQueue();
+        }
+      });
 
     } catch (e) {
       print('Error en provider connect: $e');
@@ -197,6 +214,34 @@ class AudioProvider with ChangeNotifier {
       notifyListeners();
     } else if (data['type'] == 'MUSIC_ENDED') {
       _onTrackEnded();
+    } else if (data['type'] == 'RESTORE_QUEUE') {
+      // Restaurar cola desde el PC
+      if (data['queue'] != null) {
+        final List<dynamic> remoteQueue = data['queue'];
+        _queue = remoteQueue.map((item) => TrackInfo(
+          videoId: item['videoId'],
+          title: item['title'],
+          author: item['author'],
+          thumbnailUrl: item['thumbnailUrl'],
+          url: item['url'],
+          duration: item['duration'] != null ? Duration(seconds: (item['duration'] as num).toInt()) : null,
+        )).toList();
+        
+        // Intentar restaurar indice actual si es posible, o resetear
+        if (_currentIndex >= _queue.length) {
+          _currentIndex = _queue.isEmpty ? -1 : 0;
+        }
+        notifyListeners();
+      }
+    } else if (data['type'] == 'FORCE_DISCONNECT') {
+      // El PC nos desconectó
+      _socketService.disconnect();
+      _status = ConnectionStatus.disconnected;
+      _queue.clear();
+      _currentIndex = -1;
+      _currentTrack = null;
+      _isPlayingMusic = false;
+      notifyListeners();
     }
   }
 
@@ -256,11 +301,91 @@ class AudioProvider with ChangeNotifier {
   Future<List<Video>> searchVideos(String query) async {
     try {
       final searchList = await _yt.search.search(query);
-      return searchList.take(10).toList();
+      return searchList.take(15).toList();
     } catch (e) {
       print('Error buscando videos: $e');
       return [];
     }
+  }
+
+  // Buscar playlists
+  Future<List<Playlist>> searchPlaylists(String query) async {
+    try {
+      final searchList = await _yt.search.searchContent(query, filter: TypeFilters.playlist);
+      // searchContent con filtro playlist devuelve SearchPlaylist, que hereda de Playlist?
+      // No, devuelve SearchResult. Hay que filtrar/castear.
+      // Pero mejor, usemos search.search(query) y filtremos manualmente si searchContent es complicado,
+      // Aunque searchContent es lo correcto.
+      // Re-verificando youtube_explode_dart:
+      // search.searchContent devuelve un Stream/List de BaseSearchContent.
+      // Los items pueden ser SearchVideo, SearchPlaylist, SearchChannel.
+      
+      final results = <Playlist>[];
+      for (final item in searchList) {
+        if (item is SearchPlaylist) {
+           results.add(Playlist(
+             item.id.value,
+             item.title,
+             '${item.videoCount} videos', // SearchPlaylist no tiene author, usamos conteo
+             item.thumbnails.isNotEmpty ? item.thumbnails.last.url.toString() : '',
+           ));
+        }
+      }
+      return results.take(15).toList();
+    } catch (e) {
+      print('Error buscando playlists: $e');
+      return [];
+    }
+  }
+
+  // Obtener videos de una playlist
+  Future<List<TrackInfo>> getPlaylistVideos(String playlistId) async {
+    try {
+      final videos = <TrackInfo>[];
+      await for (final video in _yt.playlists.getVideos(playlistId).take(50)) {
+        videos.add(TrackInfo.desdeVideo(
+          videoId: video.id.value,
+          title: video.title,
+          author: video.author,
+          thumbnailUrl: video.thumbnails.mediumResUrl,
+        ));
+      }
+      return videos;
+    } catch (e) {
+      print('Error cargando playlist: $e');
+      return [];
+    }
+  }
+
+  // Agregar lista a cola
+  void addPlaylistToQueue(List<TrackInfo> tracks) {
+    if (tracks.isEmpty) return;
+    for (final t in tracks) {
+       // Asegurar nueva instancia
+       _queue.add(TrackInfo(
+          videoId: t.videoId,
+          title: t.title,
+          author: t.author,
+          thumbnailUrl: t.thumbnailUrl,
+          url: t.url,
+          duration: t.duration
+       ));
+    }
+    _syncQueue(); // Sincronizar
+    notifyListeners();
+  }
+
+  // Reemplazar cola con playlist y reproducir
+  void playPlaylist(List<TrackInfo> tracks) {
+    if (tracks.isEmpty) return;
+    _queue.clear();
+    _currentIndex = -1;
+    _currentTrack = null;
+    addPlaylistToQueue(tracks);
+    if (_queue.isNotEmpty) {
+      playTrack(_queue.first);
+    }
+    _syncQueue(); // Sincronizar
   }
 
   // Reproducir un track especifico
@@ -268,6 +393,7 @@ class AudioProvider with ChangeNotifier {
     if (!isConnected) return;
     if (addToQueueIfPlaying && _isPlayingMusic) {
       _queue.add(track);
+      _syncQueue(); // Sincronizar
       notifyListeners();
       return;
     }
@@ -285,6 +411,7 @@ class AudioProvider with ChangeNotifier {
       _currentIndex = idx;
     }
     _isPlayingMusic = true;
+    _syncQueue(); // Sincronizar cambios en cola (si se agregó)
     notifyListeners();
     _socketService.playMusic(track.url);
     // Buscar sugeridas basadas en el track actual
@@ -343,9 +470,11 @@ class AudioProvider with ChangeNotifier {
       final sugerida = _suggestedTracks.removeAt(0);
       _queue.add(sugerida);
       _currentIndex = _queue.length - 1;
+      _syncQueue(); // Sincronizar: se movió sugerida a cola
       playTrack(sugerida);
     }
   }
+
 
   // Cancion anterior
   void previousTrack() {
@@ -390,17 +519,77 @@ class AudioProvider with ChangeNotifier {
 
   // Agregar a la cola
   void addToQueue(TrackInfo track) {
-    _queue.add(track);
+    // Para evitar conflictos de llaves en la UI (ObjectKey), 
+    // aseguramos que sea una nueva instancia aunque tenga los mismos datos.
+    final nuevaInstancia = TrackInfo(
+      videoId: track.videoId,
+      title: track.title,
+      author: track.author,
+      thumbnailUrl: track.thumbnailUrl,
+      url: track.url,
+      duration: track.duration,
+    );
+    _queue.add(nuevaInstancia);
+    _syncQueue(); // Sincronizar
     notifyListeners();
   }
 
   // Eliminar de la cola
   void removeFromQueue(int index) {
     if (index < 0 || index >= _queue.length) return;
-    if (index == _currentIndex) return; // No eliminar cancion actual
+    // final trackToRemove = _queue[index]; // No usado
     _queue.removeAt(index);
-    if (index < _currentIndex) _currentIndex--;
+    
+    // Si eliminamos la actual
+    if (index == _currentIndex) {
+        if (_isPlayingMusic && _queue.isNotEmpty) {
+           if (index < _queue.length) {
+              playTrack(_queue[index]); 
+           } else {
+              // Era la ultima
+              _socketService.pauseMusic(); // Usar pauseMusic ya que stopMusic no existe
+              _isPlayingMusic = false;
+              _currentIndex = -1;
+              _currentTrack = null;
+           }
+        } else {
+             _currentIndex = -1;
+             _currentTrack = null;
+        }
+    } else if (index < _currentIndex) {
+      _currentIndex--;
+    }
+    _syncQueue(); // Sincronizar
     notifyListeners();
+  }
+
+  // Reordenar cola
+  void reorderQueue(int oldIndex, int newIndex) {
+    if (oldIndex < newIndex) {
+      newIndex -= 1;
+    }
+    final TrackInfo item = _queue.removeAt(oldIndex);
+    _queue.insert(newIndex, item);
+
+    // Actualizar currentIndex si es necesario
+    if (_currentIndex == oldIndex) {
+      _currentIndex = newIndex;
+    } else if (oldIndex < _currentIndex && newIndex >= _currentIndex) {
+      _currentIndex--;
+    } else if (oldIndex > _currentIndex && newIndex <= _currentIndex) {
+      _currentIndex++;
+    }
+    _syncQueue(); // Sincronizar
+    notifyListeners();
+  }
+
+  // Recargar sugerencias manualmente (Aleatorio)
+  Future<void> recargarSugeridas() async {
+    if (_currentTrack != null) {
+      await _buscarSugeridas(_currentTrack!, forceRefresh: true);
+    } else if (_queue.isNotEmpty) {
+      await _buscarSugeridas(_queue.last, forceRefresh: true);
+    }
   }
 
   // Cuando termina una cancion
@@ -479,47 +668,66 @@ class AudioProvider with ChangeNotifier {
   }
 
   // Buscar canciones similares usando youtube_explode
-  Future<void> _buscarSugeridas(TrackInfo track) async {
+  // forceRefresh: si es true, intenta buscar algo diferente (ej. shuffle o mix)
+  Future<void> _buscarSugeridas(TrackInfo track, {bool forceRefresh = false}) async {
     _fetchingSugeridas = true;
     notifyListeners();
     try {
-      // Buscar con titulo limpio (sin caracteres especiales)
-      final tituloLimpio = track.title
-          .replaceAll(RegExp(r'[^\w\s]'), '')
-          .trim();
-      final query = tituloLimpio.isNotEmpty ? tituloLimpio : track.title;
-      final searchList = await _yt.search.search(query);
       final nuevasSugeridas = <TrackInfo>[];
-      for (final video in searchList.take(15)) {
-        // No agregar si ya esta en cola o es la actual
-        final yaEnCola = _queue.any((t) => t.videoId == video.id.value);
-        final esActual = track.videoId == video.id.value;
-        if (!yaEnCola && !esActual) {
-          nuevasSugeridas.add(TrackInfo.desdeVideo(
-            videoId: video.id.value,
-            title: video.title,
-            author: video.author,
-            thumbnailUrl: video.thumbnails.mediumResUrl,
-          ));
-        }
+      
+      // Estrategia 1: Videos Relacionados
+      try {
+           // Necesitamos un objeto Video, intentamos obtenerlo primero
+           var video = await _yt.videos.get(VideoId(track.videoId));
+           final relatedVideos = await _yt.videos.getRelatedVideos(video);
+           
+           var listaRelacionados = relatedVideos?.toList() ?? [];
+           if (forceRefresh) listaRelacionados.shuffle();
+
+           for (final v in listaRelacionados.take(10)) {
+              if (!_esDuplicado(v.id.value)) {
+                 nuevasSugeridas.add(TrackInfo.desdeVideo(
+                    videoId: v.id.value,
+                    title: v.title,
+                    author: v.author,
+                    thumbnailUrl: v.thumbnails.mediumResUrl,
+                 ));
+              }
+           }
+      } catch (e) {
+         debugPrint('Error obteniendo relacionados: $e');
       }
-      // Si no encontramos nada, intentar con solo el autor
-      if (nuevasSugeridas.isEmpty && track.author.isNotEmpty) {
-        final searchAutor = await _yt.search.search(track.author);
-        for (final video in searchAutor.take(10)) {
-          final yaEnCola = _queue.any((t) => t.videoId == video.id.value);
-          final esActual = track.videoId == video.id.value;
-          if (!yaEnCola && !esActual) {
-            nuevasSugeridas.add(TrackInfo.desdeVideo(
-              videoId: video.id.value,
-              title: video.title,
-              author: video.author,
-              thumbnailUrl: video.thumbnails.mediumResUrl,
-            ));
-          }
-        }
+
+      // Estrategia 2: Si no hay suficientes relacionados, buscar "Mix" o "Radio"
+      if (nuevasSugeridas.length < 5) {
+         final tituloLimpio = track.title.replaceAll(RegExp(r'[^\w\s]'), '').trim();
+         String query = forceRefresh 
+            ? 'Mix ${track.author}' 
+            : '${tituloLimpio} ${track.author}';
+         
+         if (nuevasSugeridas.isEmpty && forceRefresh) {
+             query = 'Songs similar to ${track.author}';
+         }
+
+         final searchList = await _yt.search.search(query);
+         for (final video in searchList.take(10)) {
+            if (!_esDuplicado(video.id.value)) {
+               nuevasSugeridas.add(TrackInfo.desdeVideo(
+                  videoId: video.id.value,
+                  title: video.title,
+                  author: video.author,
+                  thumbnailUrl: video.thumbnails.mediumResUrl,
+               ));
+            }
+         }
       }
-      _suggestedTracks = nuevasSugeridas;
+
+      if (forceRefresh) {
+          nuevasSugeridas.shuffle();
+      }
+
+      _suggestedTracks = nuevasSugeridas.take(15).toList();
+
     } catch (e) {
       debugPrint('Error buscando sugeridas: $e');
     }
@@ -527,10 +735,34 @@ class AudioProvider with ChangeNotifier {
     notifyListeners();
   }
 
+  bool _esDuplicado(String videoId) {
+     final enCola = _queue.any((t) => t.videoId == videoId);
+     final enSugeridas = _suggestedTracks.any((t) => t.videoId == videoId);
+     final esActual = _currentTrack?.videoId == videoId;
+     return enCola || enSugeridas || esActual;
+  }
+
   @override
   void dispose() {
     _yt.close();
     _socketService.disconnect();
     super.dispose();
+  }
+
+  // Sincronizar cola con PC
+  void _syncQueue() {
+    if (!isConnected) return;
+    
+    // Convertir TrackInfo a Map
+    final queueData = _queue.map((t) => {
+      'videoId': t.videoId,
+      'title': t.title,
+      'author': t.author,
+      'thumbnailUrl': t.thumbnailUrl,
+      'url': t.url,
+      'duration': t.duration,
+    }).toList();
+    
+    _socketService.syncQueue(queueData);
   }
 }

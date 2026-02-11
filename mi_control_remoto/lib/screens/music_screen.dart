@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:youtube_explode_dart/youtube_explode_dart.dart';
+import 'package:youtube_explode_dart/youtube_explode_dart.dart' as yt hide Playlist; // Ocultamos Playlist de import para usar la de AudioProvider
 import '../providers/audio_provider.dart';
 import '../models/track_info.dart';
 import 'player_screen.dart';
+import 'playlist_detail_screen.dart';
 import 'dart:async';
 
 class MusicScreen extends StatefulWidget {
@@ -16,7 +17,11 @@ class MusicScreen extends StatefulWidget {
 
 class _MusicScreenState extends State<MusicScreen> {
   final TextEditingController _searchController = TextEditingController();
-  List<Video> _searchResults = [];
+  List<yt.Video> _searchResults = [];
+  // Estado de filtros
+  String _filterType = 'Video'; // 'Video' o 'Playlist'
+  List<Playlist> _playlistResults = [];
+  
   bool _isLoading = false;
   Timer? _debounce;
   // Controla si el usuario ya paso la pantalla de decision
@@ -31,16 +36,28 @@ class _MusicScreenState extends State<MusicScreen> {
     });
   }
 
-
   Future<void> _buscarVideos(String query) async {
     setState(() => _isLoading = true);
     final audioProvider = Provider.of<AudioProvider>(context, listen: false);
-    final results = await audioProvider.searchVideos(query);
-    if (mounted) {
-      setState(() {
-        _searchResults = results;
-        _isLoading = false;
-      });
+    
+    if (_filterType == 'Video') {
+       final results = await audioProvider.searchVideos(query);
+       if (mounted) {
+         setState(() {
+           _searchResults = results;
+           _playlistResults = []; // Clear playlist results when searching for videos
+           _isLoading = false;
+         });
+       }
+    } else {
+       final results = await audioProvider.searchPlaylists(query);
+       if (mounted) {
+         setState(() {
+           _playlistResults = results;
+           _searchResults = []; // Clear video results when searching for playlists
+           _isLoading = false;
+         });
+       }
     }
   }
 
@@ -278,6 +295,19 @@ class _MusicScreenState extends State<MusicScreen> {
                 ),
               ),
 
+              // Filtros tipo contenido
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16.0),
+                child: Row(
+                  children: [
+                    _buildFilterChip('Video', Icons.movie),
+                    const SizedBox(width: 8),
+                    _buildFilterChip('Playlist', Icons.playlist_play),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+
               // Panel de volumen colapsable
               Container(
                 margin: const EdgeInsets.symmetric(horizontal: 16),
@@ -372,28 +402,31 @@ class _MusicScreenState extends State<MusicScreen> {
                 Expanded(
                   child: _isLoading
                       ? const Center(child: CircularProgressIndicator(color: Color(0xFF00C6FF)))
-                      : ListView.builder(
-                          itemCount: _searchResults.length,
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          itemBuilder: (context, index) {
-                            final video = _searchResults[index];
-                            return _buildVideoResultado(video, audioProvider);
-                          },
-                        ),
+                      : _filterType == 'Video' 
+                        ? ListView.builder(
+                            itemCount: _searchResults.length,
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                            itemBuilder: (context, index) {
+                              return _buildVideoResultado(_searchResults[index], audioProvider);
+                            },
+                          )
+                        : ListView.builder(
+                            itemCount: _playlistResults.length,
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                            itemBuilder: (context, index) {
+                              return _buildPlaylistResultado(_playlistResults[index]);
+                            },
+                          ),
                 ),
             ],
           ),
-          // Boton flotante para ir al reproductor
           if (audioProvider.isConnected)
             Positioned(
-              right: 16,
-              bottom: 16,
+              right: 16, bottom: 16,
               child: FloatingActionButton(
                 heroTag: 'irAlReproductor',
                 backgroundColor: const Color(0xFF00C6FF),
-                onPressed: () {
-                  Navigator.push(context, MaterialPageRoute(builder: (_) => const PlayerScreen()));
-                },
+                onPressed: () { Navigator.push(context, MaterialPageRoute(builder: (_) => const PlayerScreen())); },
                 child: const Icon(Icons.music_note, color: Colors.white),
               ),
             ),
@@ -402,7 +435,81 @@ class _MusicScreenState extends State<MusicScreen> {
     );
   }
 
-  // Widget para video recomendado
+  Widget _buildFilterChip(String label, IconData icon) {
+     final isSelected = _filterType == label;
+     return FilterChip(
+        label: Text(label),
+        avatar: Icon(icon, size: 16, color: isSelected ? Colors.black : Colors.white),
+        selected: isSelected,
+        onSelected: (bool selected) {
+           if (selected) {
+              setState(() {
+                _filterType = label;
+                if (_searchController.text.isNotEmpty) _buscarVideos(_searchController.text);
+              });
+           }
+        },
+        backgroundColor: Colors.white.withOpacity(0.05),
+        selectedColor: const Color(0xFF00C6FF),
+        checkmarkColor: Colors.black,
+        labelStyle: TextStyle(color: isSelected ? Colors.black : Colors.white),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide.none),
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+     );
+  }
+
+  Widget _buildPlaylistResultado(Playlist playlist) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.03),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.white.withOpacity(0.05)),
+      ),
+      child: InkWell(
+        onTap: () {
+           Navigator.push(context, MaterialPageRoute(
+              builder: (_) => PlaylistDetailScreen(playlist: playlist)
+           ));
+        },
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: SizedBox(
+                   width: 60, height: 60,
+                   child: Image.network(playlist.thumbnailUrl, fit: BoxFit.cover,
+                      errorBuilder: (_,__,___) => Container(color: Colors.grey[900]),
+                   ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(playlist.title,
+                      maxLines: 2, overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.rajdhani(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(playlist.author, // Cantidad de videos
+                      style: const TextStyle(color: Color(0xFFFF6B9D), fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.arrow_forward_ios, color: Colors.white24, size: 16),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildVideoRecomendado(Map<String, String> video, AudioProvider audioProvider) {
     final track = TrackInfo.desdeRecomendacion(video);
     return _buildTarjetaMusica(
@@ -414,8 +521,8 @@ class _MusicScreenState extends State<MusicScreen> {
     );
   }
 
-  // Widget para video de resultado de busqueda
-  Widget _buildVideoResultado(Video video, AudioProvider audioProvider) {
+  // Widget para video resultado (sin cambios... pero necesitamos contexto)
+  Widget _buildVideoResultado(yt.Video video, AudioProvider audioProvider) {
     final track = TrackInfo.desdeVideo(
       videoId: video.id.value,
       title: video.title,
@@ -544,4 +651,3 @@ class _MusicScreenState extends State<MusicScreen> {
     );
   }
 }
-

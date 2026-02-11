@@ -197,6 +197,18 @@ function App() {
             >
               &#9881; DISPOSITIVOS DE CONFIANZA
             </button>
+            
+            <button
+               className="disconnect-btn"
+               style={{ marginTop: '10px', width: '100%', padding: '10px', background: 'rgba(255, 59, 48, 0.1)', color: '#ff3b30', border: '1px solid rgba(255, 59, 48, 0.3)', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold' }}
+               onClick={() => {
+                 if(window.confirm('¿Seguro que deseas desconectar todos los dispositivos y borrar la cola?')) {
+                   window.electron.disconnectDevice()
+                 }
+               }}
+            >
+              &#9888; DESCONECTAR TODO
+            </button>
           </div>
         </div>
 

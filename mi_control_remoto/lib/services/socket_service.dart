@@ -124,4 +124,25 @@ class SocketService {
       'value': seconds,
     });
   }
+  // Sincronizar cola con PC
+  void syncQueue(List<Map<String, dynamic>> queue) {
+    _send({
+      'type': 'SYNC_QUEUE',
+      'queue': queue,
+    });
+  }
+
+  // Pedir cola actual al PC
+  void getQueue() {
+    _send({
+      'type': 'GET_QUEUE',
+    });
+  }
+
+  // Desconectar cliente manualmente
+  void disconnectClient() {
+    _send({
+      'type': 'DISCONNECT_CLIENT',
+    });
+  }
 }
