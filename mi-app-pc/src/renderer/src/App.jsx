@@ -18,6 +18,9 @@ function App() {
   const [showTrustedModal, setShowTrustedModal] = useState(false)
   const [trustedList, setTrustedList] = useState([])
 
+  /* Modo Juego (Optimizacion) */
+  const [isMinimized, setIsMinimized] = useState(false)
+
   useEffect(() => {
     // Arrays de limpieza
     const cleanups = []
@@ -72,6 +75,21 @@ function App() {
       }
     }
 
+    // Escuchar Minimizacion (Modo Juego)
+    if (window.electron && window.electron.onAppMinimize) {
+      cleanups.push(window.electron.onAppMinimize(() => {
+        console.log('App minimizada: Activando Modo Juego')
+        setIsMinimized(true)
+      }))
+    }
+
+    if (window.electron && window.electron.onAppRestore) {
+      cleanups.push(window.electron.onAppRestore(() => {
+        console.log('App restaurada: Desactivando Modo Juego')
+        setIsMinimized(false)
+      }))
+    }
+
     // Cleanup function
     return () => {
       cleanups.forEach(cleanup => cleanup && cleanup())
@@ -105,7 +123,13 @@ function App() {
   }
 
   return (
-    <div className="dashboard-container">
+    <div className={`dashboard-container ${isMinimized ? 'optimized-mode' : ''}`}>
+      {/* Optimization Hint */}
+      {!isMinimized && (
+        <div className="optimization-hint">
+          Recomendable minimizar para jugar y reducir consumo de recursos 🎮
+        </div>
+      )}
       {/* Background & Effects */}
       <div className="gamer-bg"></div>
       <div className="decoration-orb orb-1"></div>

@@ -51,5 +51,15 @@ contextBridge.exposeInMainWorld('electron', {
     ipcRenderer.on('MUSIC_SEEK', listener)
     return () => ipcRenderer.removeListener('MUSIC_SEEK', listener)
   },
+  onAppMinimize: (callback) => {
+    const listener = () => callback()
+    ipcRenderer.on('APP_MINIMIZED', listener)
+    return () => ipcRenderer.removeListener('APP_MINIMIZED', listener)
+  },
+  onAppRestore: (callback) => {
+    const listener = () => callback()
+    ipcRenderer.on('APP_RESTORED', listener)
+    return () => ipcRenderer.removeListener('APP_RESTORED', listener)
+  },
 })
 

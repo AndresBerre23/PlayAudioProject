@@ -61,6 +61,15 @@ function createWindow() {
     mainWindow.webContents.send('SET_IP', getLocalIP())
   })
 
+  // Detectar minimizacion para modo juego
+  mainWindow.on('minimize', () => {
+    mainWindow.webContents.send('APP_MINIMIZED')
+  })
+
+  mainWindow.on('restore', () => {
+    mainWindow.webContents.send('APP_RESTORED')
+  })
+
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
     mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
   } else {
