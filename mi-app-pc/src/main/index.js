@@ -147,7 +147,9 @@ function sendAppStatus() {
     const status = {
       connectedClients: wss.clients.size,
       queueSize: currentQueue.length,
-      queue: currentQueue // Cola completa para mostrar en UI
+      queue: currentQueue, // Cola completa para mostrar en UI
+      suggestedTracks: suggestedTracks, // Sugerencias para mostrar/autonomia
+      playbackSettings: playbackSettings // Enviar ajustes de reproduccion
     }
     mainWindow.webContents.send('APP_STATUS', status)
   }
@@ -278,6 +280,7 @@ wss.on('connection', async (ws, req) => {
       // --- Comandos de Musica ---
       } else if (data.type === 'MUSIC_PLAY') {
          if (mainWindow) mainWindow.webContents.send('MUSIC_PLAY', data.url)
+         currentTrackUrl = data.url
       } else if (data.type === 'MUSIC_PAUSE') {
          if (mainWindow) mainWindow.webContents.send('MUSIC_PAUSE')
       } else if (data.type === 'SET_MUSIC_VOLUME') {
@@ -291,10 +294,19 @@ wss.on('connection', async (ws, req) => {
          currentQueue = data.queue || []
          // console.log(`[QUEUE] Sincronizada: ${currentQueue.length} items`)
          sendAppStatus() // Actualizar UI con nueva cola
+      } else if (data.type === 'SYNC_SETTINGS') {
+         playbackSettings = {
+            repeatMode: data.repeatMode || 'none',
+            autoplay: data.autoplay || false
+         }
+         console.log('[SETTINGS] Sincronizados:', playbackSettings)
       } else if (data.type === 'GET_QUEUE') {
          // Telefono solicita cola al conectar
          ws.send(JSON.stringify({ type: 'RESTORE_QUEUE', queue: currentQueue }))
          console.log(`[QUEUE] Enviada al dispositivo: ${currentQueue.length} items`)
+      } else if (data.type === 'SYNC_SUGGESTIONS') {
+         suggestedTracks = data.suggestions || []
+         console.log(`[SUGGESTIONS] Sincronizadas: ${suggestedTracks.length} items`)
       } else if (data.type === 'DISCONNECT_CLIENT') {
          // Telefono solicita desconexion (opcional, xq el socket close ya lo maneja)
          console.log('[WS] Cliente solicito desconexion')
@@ -312,8 +324,11 @@ wss.on('connection', async (ws, req) => {
   ws.send(JSON.stringify({ type: 'STATE_CHANGED', volume: vol, muted: muted }))
 })
 
-// Variables globales para la cola
+// Variables globales para la cola y estado
 let currentQueue = []
+let suggestedTracks = [] // Cola de sugerencias separada
+let currentTrackUrl = ''
+let playbackSettings = { repeatMode: 'none', autoplay: false }
 
 // IPC para desconectar dispositivo desde UI
 ipcMain.on('DISCONNECT_DEVICE', () => {
@@ -380,8 +395,82 @@ ipcMain.on('MUSIC_PROGRESS', (event, data) => {
 })
 
 // Fin de cancion: renderer -> main -> WebSocket al movil
+// Fin de cancion: renderer -> main -> WebSocket al movil
 ipcMain.on('MUSIC_ENDED', () => {
-  broadcast({ type: 'MUSIC_ENDED' })
+  // 1. Notificar a clientes conectados (si los hay)
+  if (wss.clients.size > 0) {
+    broadcast({ type: 'MUSIC_ENDED' })
+  } else {
+    // 2. Modo Autonomo (Sin clientes): Decidir siguiente cancion
+    console.log('[AUTO] Fin de cancion sin clientes. Decidiendo siguiente...')
+    
+    // Encontrar indice actual
+    // Nota: currentTrackUrl puede tener params, limpiar para buscar
+    const cleanUrl = (url) => url ? url.replace(/#t=\d+$/, '') : ''
+    const currentClean = cleanUrl(currentTrackUrl)
+    
+    let currentIndex = currentQueue.findIndex(t => cleanUrl(t.url) === currentClean)
+    
+    // Fallback: buscar por videoId si url falla (dependiendo de consistencia de datos)
+    if (currentIndex === -1 && currentTrackUrl) {
+       // Intentar buscar match parcial
+       currentIndex = currentQueue.findIndex(t => t.url && t.url.includes(currentClean))
+    }
+
+    if (currentIndex === -1) {
+       console.log('[AUTO] No se encontro track actual en cola. Iniciando desde 0 si existe.')
+       currentIndex = -1 // Para que next sea 0
+    }
+
+    let nextIndex = -1
+
+    // Logica Repeat
+    if (playbackSettings.repeatMode === 'single') {
+       nextIndex = currentIndex // Repetir actual
+       if (currentIndex === -1 && currentQueue.length > 0) nextIndex = 0
+    } else {
+       // 'none' o 'all' implicito (avanzar)
+       nextIndex = currentIndex + 1
+       
+       // Loop 'all'
+       if (nextIndex >= currentQueue.length) {
+          if (playbackSettings.repeatMode === 'all') {
+             nextIndex = 0
+          } else {
+             nextIndex = -1 // Fin de cola
+          }
+       }
+    }
+
+    if (nextIndex >= 0 && nextIndex < currentQueue.length) {
+       const nextTrack = currentQueue[nextIndex]
+       console.log(`[AUTO] Reproduciendo siguiente: ${nextIndex} - ${nextTrack.title}`)
+       currentTrackUrl = nextTrack.url
+       if (mainWindow) mainWindow.webContents.send('MUSIC_PLAY', nextTrack.url)
+    } else {
+       // Fin de la cola principal. Verificar Autoplay.
+       if (playbackSettings.autoplay) {
+          if (suggestedTracks.length > 0) {
+             const suggestion = suggestedTracks.shift() // Tomar la primera sugerencia
+             console.log(`[AUTO] Autoplay activado. Usando sugerencia: ${suggestion.title}`)
+             
+             // Agregar a la cola para mantener historial y consistencia visual
+             currentQueue.push(suggestion)
+             
+             // Reproducir
+             currentTrackUrl = suggestion.url
+             if (mainWindow) mainWindow.webContents.send('MUSIC_PLAY', suggestion.url)
+             
+             // Actualizar UI con nueva cola
+             sendAppStatus()
+          } else {
+             console.log('[AUTO] Autoplay activado pero NO hay sugerencias disponibles.')
+          }
+       } else {
+          console.log('[AUTO] Fin de la cola y Autoplay desactivado. Deteniendo.')
+       }
+    }
+  }
 })
 
 // Obtener lista de dispositivos de confianza

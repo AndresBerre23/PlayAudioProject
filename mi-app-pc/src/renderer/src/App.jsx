@@ -22,7 +22,7 @@ function App() {
   const [isMinimized, setIsMinimized] = useState(false)
 
   /* Estado General App (Clientes, Cola) */
-  const [appStatus, setAppStatus] = useState({ connectedClients: 0, queueSize: 0, queue: [] })
+  const [appStatus, setAppStatus] = useState({ connectedClients: 0, queueSize: 0, queue: [], suggestedTracks: [] })
 
   /* Video Fondo */
   const [videoFondoActivo, setVideoFondoActivo] = useState(false)
@@ -278,6 +278,8 @@ function App() {
               volume={volume}
               queue={appStatus.queue || []}
               onVideoIdChange={(id) => setCurrentVideoId(id)}
+              playbackSettings={appStatus.playbackSettings}
+              suggestedTracks={appStatus.suggestedTracks || []}
             />
           </div>
         </div>

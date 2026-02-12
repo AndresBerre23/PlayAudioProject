@@ -200,6 +200,8 @@ class AudioProvider with ChangeNotifier {
       Future.delayed(const Duration(milliseconds: 500), () {
         if (_status == ConnectionStatus.waitingForApproval || _status == ConnectionStatus.connected) {
            _socketService.getQueue();
+           _syncSettings(); // Enviar configuracion actual
+           _syncSuggestions(); // Enviar sugerencias actuales
         }
       });
 
@@ -442,6 +444,8 @@ class AudioProvider with ChangeNotifier {
     _buscarSugeridas(track);
     // Consultar valoracion del video
     _consultarValoracion(track.videoId);
+    // Asegurar buffer para modo autonomo PC
+    _ensureQueueBuffer();
   }
 
   // Mantener compatibilidad con llamadas existentes
@@ -497,6 +501,7 @@ class AudioProvider with ChangeNotifier {
       _syncQueue(); // Sincronizar: se movió sugerida a cola
       playTrack(sugerida);
     }
+    _ensureQueueBuffer(); // Verificar si necesitamos mas buffer
   }
 
 
@@ -539,6 +544,7 @@ class AudioProvider with ChangeNotifier {
         break;
     }
     notifyListeners();
+    _syncSettings();
   }
 
   // Agregar a la cola
@@ -585,6 +591,7 @@ class AudioProvider with ChangeNotifier {
     }
     _syncQueue(); // Sincronizar
     notifyListeners();
+    _ensureQueueBuffer();
   }
 
   // Reordenar cola
@@ -643,6 +650,7 @@ class AudioProvider with ChangeNotifier {
   void toggleAutoplaySugeridas() {
     _autoplaySugeridas = !_autoplaySugeridas;
     notifyListeners();
+    _syncSettings();
   }
 
   // Consultar valoracion del video actual
@@ -753,6 +761,7 @@ class AudioProvider with ChangeNotifier {
       debugPrint('Error buscando sugeridas: $e');
     }
     _fetchingSugeridas = false;
+    _syncSuggestions(); // Sincronizar sugerencias con PC
     notifyListeners();
   }
 
@@ -768,6 +777,48 @@ class AudioProvider with ChangeNotifier {
     _yt.close();
     _socketService.disconnect();
     super.dispose();
+  }
+
+  // Sincronizar ajustes con PC
+  void _syncSettings() {
+    if (!isConnected) return;
+    _socketService.syncSettings(
+      _repeatMode.toString().split('.').last, // 'off', 'list', 'single'
+      _autoplaySugeridas
+    );
+  }
+
+  // Sincronizar lista de sugerencias con PC
+  void _syncSuggestions() {
+    if (!isConnected) return;
+    final List<Map<String, dynamic>> suggestionsData = _suggestedTracks.map((t) => {
+      'videoId': t.videoId,
+      'title': t.title,
+      'author': t.author,
+      'thumbnailUrl': t.thumbnailUrl,
+      'duration': t.duration,
+      'url': t.url
+    }).toList();
+    
+    _socketService.syncSuggestions(suggestionsData);
+  }
+
+  // Asegurar que haya suficientes sugerencias disponibles (buffer de sugerencias)
+  // YA NO agrega a la cola principal.
+  Future<void> _ensureQueueBuffer() async {
+    // Si no esta conectado o no hay autoplay, no forzamos buffer
+    if (!_autoplaySugeridas || _fetchingSugeridas) return;
+    
+    // Si tenemos pocas sugerencias (menos de 5), buscar mas base a la ultima de la cola o actual
+    if (_suggestedTracks.length < 5) {
+        TrackInfo? seed;
+        if (_queue.isNotEmpty) seed = _queue.last;
+        else seed = _currentTrack;
+        
+        if (seed != null) {
+           await _buscarSugeridas(seed);
+        }
+    }
   }
 
   // Sincronizar cola con PC

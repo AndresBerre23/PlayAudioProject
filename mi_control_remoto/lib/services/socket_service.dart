@@ -139,6 +139,23 @@ class SocketService {
     });
   }
 
+  // Sincronizar ajustes de reproduccion con PC
+  void syncSettings(String repeatMode, bool autoplay) {
+    _send({
+      'type': 'SYNC_SETTINGS',
+      'repeatMode': repeatMode,
+      'autoplay': autoplay,
+    });
+  }
+
+  // Sincronizar lista de sugerencias con PC
+  void syncSuggestions(List<Map<String, dynamic>> suggestions) {
+    _send({
+      'type': 'SYNC_SUGGESTIONS',
+      'suggestions': suggestions,
+    });
+  }
+
   // Desconectar cliente manualmente
   void disconnectClient() {
     _send({

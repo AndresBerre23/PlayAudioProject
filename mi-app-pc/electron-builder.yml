@@ -13,14 +13,16 @@ asarUnpack:
   - resources/**
 win:
   executableName: PlayAudio
-  icon: build/icon.png
+  # icon: build/icon.png
+  target: nsis
+  forceCodeSigning: false
 nsis:
   artifactName: ${productName}-Setup-${version}.${ext}
   shortcutName: ${productName}
   uninstallDisplayName: ${productName}
   createDesktopShortcut: always
-  installerIcon: build/icon.png
-  uninstallerIcon: build/icon.png
+  # installerIcon: build/icon.png
+  # uninstallerIcon: build/icon.png
 mac:
   entitlementsInherit: build/entitlements.mac.plist
   extendInfo:

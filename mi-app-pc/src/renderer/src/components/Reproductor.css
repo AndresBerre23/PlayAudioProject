@@ -141,7 +141,15 @@
     text-overflow: ellipsis;
 }
 
-/* --- Cola de Reproduccion --- */
+/* --- Listas Container --- */
+.listas-container {
+    display: flex;
+    flex-direction: column;
+    gap: 15px;
+    margin-top: 5px;
+}
+
+/* --- Cola de Reproduccion & Sugerencias --- */
 .cola-section {
     display: flex;
     flex-direction: column;
@@ -255,6 +263,32 @@
     font-size: 0.9rem;
 }
 
+/* Sugerencias Extras */
+.add-btn {
+    background: rgba(0, 198, 255, 0.1);
+    border: 1px solid rgba(0, 198, 255, 0.3);
+    color: #00C6FF;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.2s;
+    flex-shrink: 0;
+    font-size: 1rem;
+    line-height: 1;
+    padding-bottom: 2px;
+}
+
+.add-btn:hover {
+    background: #00C6FF;
+    color: #000;
+    transform: scale(1.1);
+    box-shadow: 0 0 10px rgba(0, 198, 255, 0.4);
+}
+
 /* --- Video Fondo (capa blur global) --- */
 .video-fondo-layer {
     position: fixed;
@@ -277,4 +311,59 @@
     border: none;
     filter: blur(30px) brightness(0.3) saturate(1.5);
     pointer-events: none;
+}
+
+/* --- Settings Panel under cover --- */
+.portada-settings {
+    position: absolute;
+    bottom: 12px;
+    right: 12px;
+    display: flex;
+    gap: 8px;
+    z-index: 5;
+}
+
+.setting-badge {
+    background: rgba(0, 0, 0, 0.6);
+    backdrop-filter: blur(8px);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 12px;
+    padding: 4px 10px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: rgba(255, 255, 255, 0.4);
+    font-size: 0.75rem;
+    font-family: 'Orbitron', sans-serif;
+    transition: all 0.3s ease;
+}
+
+.setting-badge.active {
+    background: rgba(0, 198, 255, 0.15);
+    border-color: rgba(0, 198, 255, 0.4);
+    color: #00C6FF;
+    box-shadow: 0 0 10px rgba(0, 198, 255, 0.1);
+}
+
+.setting-icon {
+    font-size: 0.9rem;
+}
+
+.setting-label {
+    letter-spacing: 1px;
+    font-weight: 600;
+}
+
+.setting-sub {
+    font-size: 0.65rem;
+    background: #00C6FF;
+    color: #000;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: bold;
+    margin-left: -2px;
 }

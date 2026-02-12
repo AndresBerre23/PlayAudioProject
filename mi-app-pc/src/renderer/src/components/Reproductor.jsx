@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
 import './Reproductor.css'
 
-function Reproductor({ url, playing, volume, queue, onVideoIdChange }) {
+function Reproductor({ url, playing, volume, queue, onVideoIdChange, playbackSettings, suggestedTracks }) {
   const playerRef = useRef(null)
   const containerRef = useRef(null)
   const [apiReady, setApiReady] = useState(false)
@@ -71,7 +71,7 @@ function Reproductor({ url, playing, volume, queue, onVideoIdChange }) {
               thumbnail: thumb
             })
           }
-        } catch (e) {
+        } catch (_e) {
           // Player puede no estar listo
         }
       }
@@ -128,6 +128,7 @@ function Reproductor({ url, playing, volume, queue, onVideoIdChange }) {
         }
       }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [apiReady, videoId])
 
   // Play/Pause
@@ -141,7 +142,7 @@ function Reproductor({ url, playing, volume, queue, onVideoIdChange }) {
         detenerPollingProgreso()
       }
     }
-  }, [playing])
+  }, [playing, iniciarPollingProgreso, detenerPollingProgreso])
 
   // Volumen
   useEffect(() => {
@@ -201,36 +202,82 @@ function Reproductor({ url, playing, volume, queue, onVideoIdChange }) {
             <span className="portada-track-author">{cancionActual.author}</span>
           </div>
         )}
-      </div>
-
-      {/* Cola de Reproduccion */}
-      <div className="cola-section">
-        <h3 className="cola-title">COLA DE REPRODUCCION ({queue ? queue.length : 0})</h3>
-        {queue && queue.length > 0 ? (
-          <div className="cola-list">
-            {queue.map((track, index) => (
-              <div
-                key={index}
-                className={`cola-item ${track.url === url?.replace(/#t=\d+$/, '') ? 'cola-item-active' : ''}`}
-              >
-                <img
-                  src={track.thumbnailUrl || `https://img.youtube.com/vi/${track.videoId}/default.jpg`}
-                  alt=""
-                  className="cola-item-thumb"
-                />
-                <div className="cola-item-info">
-                  <span className="cola-item-title">{track.title}</span>
-                  <span className="cola-item-author">{track.author}</span>
-                </div>
-                <span className="cola-item-index">{index + 1}</span>
+        
+        {/* Panel de Ajustes (Repeat/Autoplay) */}
+        {playbackSettings && (
+           <div className="portada-settings">
+              {/* Autoplay */}
+              <div className={`setting-badge ${playbackSettings.autoplay ? 'active' : ''}`} title="Autoplay Sugeridas">
+                 <span className="setting-icon">&#9658;|</span> {/* Icono Skip/Play */}
+                 <span className="setting-label">AUTO</span>
               </div>
-            ))}
-          </div>
-        ) : (
-          <div className="cola-empty">Cola vacia</div>
+              
+              {/* Repeat */}
+              <div className={`setting-badge ${playbackSettings.repeatMode !== 'off' ? 'active' : ''}`} title={`Repetir: ${playbackSettings.repeatMode}`}>
+                 <span className="setting-icon">&#10227;</span> {/* Icono Loop */}
+                 {playbackSettings.repeatMode === 'single' && <span className="setting-sub">1</span>}
+              </div>
+           </div>
         )}
       </div>
 
+      {/* Listas (Cola y Sugerencias) */}
+      <div className="listas-container">
+        
+        {/* Cola de Reproduccion */}
+        <div className="cola-section">
+          <h3 className="cola-title">COLA DE REPRODUCCION ({queue ? queue.length : 0})</h3>
+          {queue && queue.length > 0 ? (
+            <div className="cola-list">
+              {queue.map((track, index) => (
+                <div
+                  key={index}
+                  className={`cola-item ${track.url === url?.replace(/#t=\d+$/, '') ? 'cola-item-active' : ''}`}
+                >
+                  <img
+                    src={track.thumbnailUrl || `https://img.youtube.com/vi/${track.videoId}/default.jpg`}
+                    alt=""
+                    className="cola-item-thumb"
+                  />
+                  <div className="cola-item-info">
+                    <span className="cola-item-title">{track.title}</span>
+                    <span className="cola-item-author">{track.author}</span>
+                  </div>
+                  <span className="cola-item-index">{index + 1}</span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="cola-empty">Cola vacia</div>
+          )}
+        </div>
+
+        {/* Sugerencias (Visible solo si hay items) */}
+        {suggestedTracks && suggestedTracks.length > 0 && (
+          <div className="cola-section sugerencias-section">
+            <h3 className="cola-title sugerencias-title">
+              <span style={{ color: '#00C6FF' }}>✦</span> SUGERENCIAS ({suggestedTracks.length})
+            </h3>
+            <div className="cola-list sugerencias-list">
+              {suggestedTracks.map((track, index) => (
+                <div key={`sug-${index}`} className="cola-item sugerencia-item">
+                  <img
+                    src={track.thumbnailUrl || `https://img.youtube.com/vi/${track.videoId}/default.jpg`}
+                    alt=""
+                    className="cola-item-thumb"
+                  />
+                  <div className="cola-item-info">
+                    <span className="cola-item-title">{track.title}</span>
+                    <span className="cola-item-author">{track.author}</span>
+                  </div>
+                  <button className="add-btn" title="Autoplay usará esto si cola termina">+</button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+      </div>
     </div>
   )
 }
