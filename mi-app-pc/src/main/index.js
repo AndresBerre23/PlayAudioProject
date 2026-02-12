@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain } from 'electron'
+import { app, BrowserWindow, ipcMain, protocol, net } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
@@ -7,181 +7,56 @@ import loudness from 'loudness'
 import os from 'os'
 import dgram from 'dgram'
 import fs from 'fs'
+import path from 'path'
+import http from 'http'
 
-// Forzar autoplay sin interacción del usuario
+
+
+// --- VARIABLES GLOBALES ---
+let mainWindow
+let trustedDevices = []
+let currentQueue = []
+let suggestedTracks = []
+let currentTrackUrl = ''
+let playbackSettings = { repeatMode: 'none', autoplay: false }
+let TRUSTED_FILE = ''
+
+// --- CONFIGURACION APP ---
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
 
-function getLocalIP() {
-  const interfaces = os.networkInterfaces()
-  const candidates = []
-
-  for (const name of Object.keys(interfaces)) {
-    for (const iface of interfaces[name]) {
-      // Ignorar internos y no IPv4
-      if (iface.family === 'IPv4' && !iface.internal) {
-        // Ignorar direcciones comunes de adaptadores virtuales/puentes
-        // 192.168.56.x suele ser VirtualBox Host-Only
-        if (iface.address.startsWith('192.168.56.')) continue
-        
-        candidates.push(iface.address)
-      }
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'app',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true
     }
   }
+])
 
-  // Priorizar IPs típicas de hogar (192.168.0.x, 192.168.1.x, 192.168.100.x)
-  const preferred = candidates.find(ip => 
-    ip.startsWith('192.168.0.') || 
-    ip.startsWith('192.168.1.') ||
-    ip.startsWith('192.168.100.')
-  )
-
-  return preferred || candidates[0] || '127.0.0.1'
-}
-
-function createWindow() {
-  const mainWindow = new BrowserWindow({
-    width: 1024,
-    height: 768,
-    show: false,
-    frame: false,
-    transparent: false, // Desactivado para mejor rendimiento en pantalla completa
-    alwaysOnTop: false,
-    autoHideMenuBar: true,
-    icon,
-    webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
-      sandbox: false,
-      contextIsolation: true
-    }
-  })
-
-  mainWindow.on('ready-to-show', () => {
-    mainWindow.maximize()
-    mainWindow.show()
-    mainWindow.webContents.send('SET_IP', getLocalIP())
-  })
-
-  // Detectar minimizacion para modo juego
-  mainWindow.on('minimize', () => {
-    mainWindow.webContents.send('APP_MINIMIZED')
-  })
-
-  mainWindow.on('restore', () => {
-    mainWindow.webContents.send('APP_RESTORED')
-  })
-
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
-  } else {
-    mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
-  }
-  
-  return mainWindow
-}
-
-let mainWindow
-
-// --- Servidor de Descubrimiento UDP ---
-const udpServer = dgram.createSocket('udp4')
-const DISCOVERY_PORT = 47777
-
-udpServer.on('error', (err) => {
-  console.log(`Error en Servidor UDP:\n${err.stack}`)
-  udpServer.close()
-})
-
-udpServer.on('message', (msg, rinfo) => {
-  const message = msg.toString()
-  if (message.trim() === 'DISCOVER_PLAYAUDIO_REQUEST') {
-    const response = JSON.stringify({
-      type: 'DISCOVER_RESPONSE',
-      hostname: os.hostname(),
-      ip: getLocalIP(),
-      port: 47778 // Cambiado de 8080 a 47778 para evitar conflictos
-    })
-    udpServer.send(response, rinfo.port, rinfo.address, (err) => {
-      if (err) console.error('Error enviando respuesta UDP:', err)
-      else console.log(`[UDP] Respondido a ${rinfo.address}:${rinfo.port}`)
-    })
-  }
-})
-
-udpServer.bind(DISCOVERY_PORT, () => {
-  console.log(`Servidor de Descubrimiento UDP escuchando en puerto ${DISCOVERY_PORT}`)
-})
-// ----------------------------
-
-
-// Servidor WebSocket
-const wss = new WebSocketServer({ port: 47778 })
-
-function broadcast(data) {
-  wss.clients.forEach((client) => {
-    if (client.readyState === 1) { 
-      client.send(JSON.stringify(data))
-    }
-  })
-}
-
-// Polling de volumen
-let lastVolume = 0
-let lastMuted = false
-
-setInterval(async () => {
-  try {
-    const vol = await loudness.getVolume()
-    const muted = await loudness.getMuted()
-    if (vol !== lastVolume || muted !== lastMuted) {
-      lastVolume = vol
-      lastMuted = muted
-      broadcast({ type: 'STATE_CHANGED', volume: vol, muted: muted })
-    }
-  } catch {
-    // console.error('Error de sondeo:', e)
-  }
-}, 1000)
-
-// --- Estado de la App (Clientes y Cola) ---
-function sendAppStatus() {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    const status = {
-      connectedClients: wss.clients.size,
-      queueSize: currentQueue.length,
-      queue: currentQueue, // Cola completa para mostrar en UI
-      suggestedTracks: suggestedTracks, // Sugerencias para mostrar/autonomia
-      playbackSettings: playbackSettings // Enviar ajustes de reproduccion
-    }
-    mainWindow.webContents.send('APP_STATUS', status)
-  }
-}
-
-// --- Dispositivos de Confianza ---
-let TRUSTED_FILE = ''
+// --- HELPERS ---
 
 function inicializarRutaConfianza() {
   try {
     TRUSTED_FILE = join(app.getPath('userData'), 'trusted_devices.json')
-    console.log('[TRUST] Ruta archivo confianza:', TRUSTED_FILE)
+    // logToFile(`[TRUST] Ruta archivo confianza: ${TRUSTED_FILE}`)
   } catch (e) {
-    console.error('[TRUST] Error obteniendo ruta userData:', e)
+    console.error(`[TRUST] Error obteniendo ruta userData: ${e.message}`)
   }
 }
 
 function cargarDispositivosConfianza() {
-  if (!TRUSTED_FILE) {
-    console.log('[TRUST] Ruta no inicializada, intentando...')
-    inicializarRutaConfianza()
-  }
+  if (!TRUSTED_FILE) inicializarRutaConfianza()
   try {
     if (fs.existsSync(TRUSTED_FILE)) {
       const data = JSON.parse(fs.readFileSync(TRUSTED_FILE, 'utf-8'))
-      console.log('[TRUST] Dispositivos cargados:', JSON.stringify(data))
       return data
-    } else {
-      console.log('[TRUST] Archivo no existe aun:', TRUSTED_FILE)
     }
   } catch (e) {
-    console.error('[TRUST] Error cargando:', e)
+    console.error(`[TRUST] Error cargando: ${e.message}`)
   }
   return []
 }
@@ -190,332 +65,170 @@ function guardarDispositivosConfianza(lista) {
   if (!TRUSTED_FILE) inicializarRutaConfianza()
   try {
     fs.writeFileSync(TRUSTED_FILE, JSON.stringify(lista, null, 2), 'utf-8')
-    console.log('[TRUST] Guardado exitosamente:', JSON.stringify(lista))
   } catch (e) {
-    console.error('[TRUST] Error guardando:', e)
+    console.error(`[TRUST] Error guardando: ${e.message}`)
   }
 }
 
-let trustedDevices = []
+function getLocalIP() {
+  const interfaces = os.networkInterfaces()
+  const candidates = []
+  for (const name of Object.keys(interfaces)) {
+    for (const iface of interfaces[name]) {
+      if (iface.family === 'IPv4' && !iface.internal) {
+        if (iface.address.startsWith('192.168.56.')) continue
+        candidates.push(iface.address)
+      }
+    }
+  }
+  const preferred = candidates.find(ip => 
+    ip.startsWith('192.168.0.') || 
+    ip.startsWith('192.168.1.') ||
+    ip.startsWith('192.168.100.')
+  )
+  return preferred || candidates[0] || '127.0.0.1'
+}
 
-// Manejo de Conexiones y Handshake
-let pendingPairRequests = new Map() // id -> ws
+const MIME_TYPES = {
+  '.html': 'text/html',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.json': 'application/json',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+  '.wav': 'audio/wav',
+  '.mp4': 'video/mp4',
+  '.woff': 'application/font-woff',
+  '.ttf': 'application/font-ttf',
+  '.eot': 'application/vnd.ms-fontobject',
+  '.otf': 'application/font-otf',
+  '.wasm': 'application/wasm'
+}
 
-wss.on('connection', async (ws, req) => {
-  const clientTag = req.socket.remoteAddress
-  console.log(`[WS] Nueva conexión desde: ${clientTag}`)
-  ws.isPaired = false
-  
-  sendAppStatus() // Actualizar UI con nuevo cliente
-
-  ws.on('close', () => {
-    console.log(`[WS] Cliente desconectado: ${clientTag}`)
-    sendAppStatus() // Actualizar UI al desconectar
-  })
-
-  ws.on('message', async (message) => {
+function serveApp() {
+  const server = http.createServer(async (req, res) => {
     try {
-      const msgString = message.toString()
-      console.log(`[WS] Mensaje recibido de ${clientTag}:`, msgString)
-      const data = JSON.parse(msgString)
-
-      // 1. Solicitud de Emparejamiento
-      if (data.type === 'PAIR_REQUEST') {
-        const deviceName = data.deviceName || 'Dispositivo Desconocido'
-        console.log(`[TRUST] Verificando dispositivo: '${deviceName}'`)
-        console.log(`[TRUST] Lista actual:`, JSON.stringify(trustedDevices))
-        
-        // Verificar si es dispositivo de confianza
-        const esConfianza = trustedDevices.some(d => d.name === deviceName)
-        console.log(`[TRUST] Es de confianza: ${esConfianza}`)
-        if (esConfianza) {
-          console.log(`[WS] Dispositivo de confianza: ${deviceName}. Auto-aceptando.`)
-          ws.isPaired = true
-          ws.send(JSON.stringify({ type: 'PAIR_ACCEPTED' }))
-          if (mainWindow) {
-            mainWindow.webContents.send('CLIENT_CONNECTED')
-            // Actualizar estado en la UI
-            setImmediate(() => {
-              if (mainWindow && !mainWindow.isDestroyed()) {
-                mainWindow.webContents.send('SET_IP', getLocalIP())
-              }
-            })
-          }
-          return
-        }
-
-        const deviceId = Math.random().toString(36).substring(7)
-        console.log(`[WS] Solicitud de emparejamiento recibida. DeviceID generado: ${deviceId}`)
-        pendingPairRequests.set(deviceId, { ws, deviceName })
-        
-        if (mainWindow) {
-          console.log('[WS] Enviando solicitud a UI...')
-          mainWindow.webContents.send('PAIR_REQUEST_UI', { 
-            deviceName: deviceName,
-            deviceId: deviceId
-          })
-          if (mainWindow.isMinimized()) mainWindow.restore()
-          mainWindow.focus()
-        } else {
-          console.error('[WS] Error: mainWindow no esta disponible para mostrar popup')
-        }
+      let requestUrl = req.url === '/' ? '/index.html' : req.url
+      requestUrl = requestUrl.split('?')[0]
+      
+      const filePath = path.join(__dirname, '../renderer', requestUrl)
+      
+      if (!filePath.startsWith(path.join(__dirname, '../renderer'))) {
+        res.statusCode = 403
+        res.end()
         return
       }
 
-      // 2. Comandos de Control (Solo si está emparejado)
-      if (!ws.isPaired) {
-        // En futuro bloquear, por ahora permitir
-      }
+      const ext = path.extname(filePath).toLowerCase()
+      const contentType = MIME_TYPES[ext] || 'application/octet-stream'
 
-      if (data.type === 'SET_VOLUME') {
-        await loudness.setVolume(data.value)
-        lastVolume = data.value
-        broadcast({ type: 'STATE_CHANGED', volume: lastVolume, muted: lastMuted })
-      } else if (data.type === 'TOGGLE_MUTE') {
-        const currentMute = await loudness.getMuted()
-        await loudness.setMuted(!currentMute)
-        lastMuted = !currentMute
-        broadcast({ type: 'STATE_CHANGED', volume: lastVolume, muted: lastMuted })
-      
-      // --- Comandos de Musica ---
-      } else if (data.type === 'MUSIC_PLAY') {
-         if (mainWindow) mainWindow.webContents.send('MUSIC_PLAY', data.url)
-         currentTrackUrl = data.url
-      } else if (data.type === 'MUSIC_PAUSE') {
-         if (mainWindow) mainWindow.webContents.send('MUSIC_PAUSE')
-      } else if (data.type === 'SET_MUSIC_VOLUME') {
-         if (mainWindow) mainWindow.webContents.send('SET_MUSIC_VOLUME', data.value)
-      } else if (data.type === 'MUSIC_SEEK') {
-         if (mainWindow) mainWindow.webContents.send('MUSIC_SEEK', data.value)
-      
-      // --- Gestion de Cola y Desconexion ---
-      } else if (data.type === 'SYNC_QUEUE') {
-         // Telefono envia cola actual
-         currentQueue = data.queue || []
-         // console.log(`[QUEUE] Sincronizada: ${currentQueue.length} items`)
-         sendAppStatus() // Actualizar UI con nueva cola
-      } else if (data.type === 'SYNC_SETTINGS') {
-         playbackSettings = {
-            repeatMode: data.repeatMode || 'none',
-            autoplay: data.autoplay || false
-         }
-         console.log('[SETTINGS] Sincronizados:', playbackSettings)
-      } else if (data.type === 'GET_QUEUE') {
-         // Telefono solicita cola al conectar
-         ws.send(JSON.stringify({ type: 'RESTORE_QUEUE', queue: currentQueue }))
-         console.log(`[QUEUE] Enviada al dispositivo: ${currentQueue.length} items`)
-      } else if (data.type === 'SYNC_SUGGESTIONS') {
-         suggestedTracks = data.suggestions || []
-         console.log(`[SUGGESTIONS] Sincronizadas: ${suggestedTracks.length} items`)
-      } else if (data.type === 'DISCONNECT_CLIENT') {
-         // Telefono solicita desconexion (opcional, xq el socket close ya lo maneja)
-         console.log('[WS] Cliente solicito desconexion')
-         ws.close()
-      }
-
+      const content = await fs.promises.readFile(filePath)
+      res.writeHead(200, { 'Content-Type': contentType })
+      res.end(content)
     } catch (e) {
-      console.error('Error procesando mensaje:', e)
-    }
-  })
-  
-  // Enviar estado inicial
-  const vol = await loudness.getVolume()
-  const muted = await loudness.getMuted()
-  ws.send(JSON.stringify({ type: 'STATE_CHANGED', volume: vol, muted: muted }))
-})
-
-// Variables globales para la cola y estado
-let currentQueue = []
-let suggestedTracks = [] // Cola de sugerencias separada
-let currentTrackUrl = ''
-let playbackSettings = { repeatMode: 'none', autoplay: false }
-
-// IPC para desconectar dispositivo desde UI
-ipcMain.on('DISCONNECT_DEVICE', () => {
-  console.log('[UI] Solicitud de desconexion de todos los dispositivos')
-  
-  // 1. Detener musica y limpiar reproductor
-  if (mainWindow) {
-    mainWindow.webContents.send('MUSIC_PAUSE')
-    mainWindow.webContents.send('MUSIC_STOP') // Limpiar video/portada
-  }
-
-  // 2. Limpiar cola
-  currentQueue = [] 
-  
-  // 3. Notificar y desconectar clientes
-  wss.clients.forEach((client) => {
-    if (client.readyState === 1) { // OPEN
-      client.send(JSON.stringify({ type: 'FORCE_DISCONNECT' }))
-      client.close()
-    }
-  })
-  
-  // 4. Actualizar UI
-  sendAppStatus()
-  if (mainWindow) mainWindow.webContents.send('CLIENT_DISCONNECTED')
-  
-  console.log('[WS] Todos los clientes desconectados y cola limpia.')
-})
-
-// IPC para responder al emparejamiento desde la UI
-ipcMain.on('PAIR_RESPONSE', (event, { deviceId, accepted, trusted }) => {
-  const pending = pendingPairRequests.get(deviceId)
-  if (pending && pending.ws && pending.ws.readyState === 1) {
-    if (accepted) {
-      pending.ws.isPaired = true
-      pending.ws.send(JSON.stringify({ type: 'PAIR_ACCEPTED' }))
-      console.log(`Dispositivo ${deviceId} (${pending.deviceName}) aceptado.`)
-      
-      // Si es de confianza, guardar en la lista
-      if (trusted) {
-        const yaExiste = trustedDevices.some(d => d.name === pending.deviceName)
-        if (!yaExiste) {
-          trustedDevices.push({ name: pending.deviceName, date: new Date().toISOString() })
-          guardarDispositivosConfianza(trustedDevices)
-          console.log(`Dispositivo ${pending.deviceName} agregado como confianza.`)
-        }
+      if (e.code === 'ENOENT') {
+        res.statusCode = 404
+        res.end()
+      } else {
+        res.statusCode = 500
+        res.end()
+        console.error(`[SERVER] Error sirviendo ${req.url}: ${e.message}`)
       }
-      
-      if (mainWindow) mainWindow.webContents.send('CLIENT_CONNECTED')
-      setTimeout(() => mainWindow.minimize(), 2000)
-
-    } else {
-      pending.ws.send(JSON.stringify({ type: 'PAIR_REJECTED' }))
-      pending.ws.close()
-      console.log(`Dispositivo ${deviceId} rechazado.`)
     }
+  })
+  return server
+}
+
+function createWindow() {
+  const win = new BrowserWindow({
+    width: 1024,
+    height: 768,
+    show: false,
+    frame: false,
+    autoHideMenuBar: true,
+    icon,
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      sandbox: false,
+      contextIsolation: true,
+      webSecurity: false,
+      webviewTag: true // Habilitar webview por si acaso
+    }
+  })
+
+  win.webContents.setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+
+  // DevTools solo en desarrollo
+  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
+    win.webContents.openDevTools({ mode: 'detach' })
   }
-  pendingPairRequests.delete(deviceId)
-})
 
-// Progreso del reproductor: renderer -> main -> WebSocket al movil
-ipcMain.on('MUSIC_PROGRESS', (event, data) => {
-  broadcast({ type: 'MUSIC_PROGRESS', ...data })
-})
+  win.on('ready-to-show', () => {
+    win.maximize()
+    win.show()
+    win.webContents.send('SET_IP', getLocalIP())
+  })
 
-// Fin de cancion: renderer -> main -> WebSocket al movil
-// Fin de cancion: renderer -> main -> WebSocket al movil
-ipcMain.on('MUSIC_ENDED', () => {
-  // 1. Notificar a clientes conectados (si los hay)
-  if (wss.clients.size > 0) {
-    broadcast({ type: 'MUSIC_ENDED' })
-  } else {
-    // 2. Modo Autonomo (Sin clientes): Decidir siguiente cancion
-    console.log('[AUTO] Fin de cancion sin clientes. Decidiendo siguiente...')
-    
-    // Encontrar indice actual
-    // Nota: currentTrackUrl puede tener params, limpiar para buscar
-    const cleanUrl = (url) => url ? url.replace(/#t=\d+$/, '') : ''
-    const currentClean = cleanUrl(currentTrackUrl)
-    
-    let currentIndex = currentQueue.findIndex(t => cleanUrl(t.url) === currentClean)
-    
-    // Fallback: buscar por videoId si url falla (dependiendo de consistencia de datos)
-    if (currentIndex === -1 && currentTrackUrl) {
-       // Intentar buscar match parcial
-       currentIndex = currentQueue.findIndex(t => t.url && t.url.includes(currentClean))
-    }
+  // Detectar minimizacion
+  win.on('minimize', () => win.webContents.send('APP_MINIMIZED'))
+  win.on('restore', () => win.webContents.send('APP_RESTORED'))
 
-    if (currentIndex === -1) {
-       console.log('[AUTO] No se encontro track actual en cola. Iniciando desde 0 si existe.')
-       currentIndex = -1 // Para que next sea 0
-    }
+  return win
+}
 
-    let nextIndex = -1
-
-    // Logica Repeat
-    if (playbackSettings.repeatMode === 'single') {
-       nextIndex = currentIndex // Repetir actual
-       if (currentIndex === -1 && currentQueue.length > 0) nextIndex = 0
-    } else {
-       // 'none' o 'all' implicito (avanzar)
-       nextIndex = currentIndex + 1
-       
-       // Loop 'all'
-       if (nextIndex >= currentQueue.length) {
-          if (playbackSettings.repeatMode === 'all') {
-             nextIndex = 0
-          } else {
-             nextIndex = -1 // Fin de cola
-          }
-       }
-    }
-
-    if (nextIndex >= 0 && nextIndex < currentQueue.length) {
-       const nextTrack = currentQueue[nextIndex]
-       console.log(`[AUTO] Reproduciendo siguiente: ${nextIndex} - ${nextTrack.title}`)
-       currentTrackUrl = nextTrack.url
-       if (mainWindow) mainWindow.webContents.send('MUSIC_PLAY', nextTrack.url)
-    } else {
-       // Fin de la cola principal. Verificar Autoplay.
-       if (playbackSettings.autoplay) {
-          if (suggestedTracks.length > 0) {
-             const suggestion = suggestedTracks.shift() // Tomar la primera sugerencia
-             console.log(`[AUTO] Autoplay activado. Usando sugerencia: ${suggestion.title}`)
-             
-             // Agregar a la cola para mantener historial y consistencia visual
-             currentQueue.push(suggestion)
-             
-             // Reproducir
-             currentTrackUrl = suggestion.url
-             if (mainWindow) mainWindow.webContents.send('MUSIC_PLAY', suggestion.url)
-             
-             // Actualizar UI con nueva cola
-             sendAppStatus()
-          } else {
-             console.log('[AUTO] Autoplay activado pero NO hay sugerencias disponibles.')
-          }
-       } else {
-          console.log('[AUTO] Fin de la cola y Autoplay desactivado. Deteniendo.')
-       }
-    }
-  }
-})
-
-// Obtener lista de dispositivos de confianza
-ipcMain.handle('GET_TRUSTED_DEVICES', () => {
-  return trustedDevices
-})
-
-// Eliminar un dispositivo de confianza por nombre
-ipcMain.handle('REMOVE_TRUSTED_DEVICE', (event, deviceName) => {
-  trustedDevices = trustedDevices.filter((d) => d.name !== deviceName)
-  guardarDispositivosConfianza(trustedDevices)
-  console.log(`[TRUST] Dispositivo eliminado: ${deviceName}`)
-  return trustedDevices
-})
-
-ipcMain.on('MINIMIZE_APP', () => {
-  if (mainWindow) mainWindow.minimize()
-})
-
-ipcMain.on('TOGGLE_MAXIMIZE_APP', () => {
-  if (mainWindow) {
-    if (mainWindow.isMaximized()) {
-      mainWindow.unmaximize()
-    } else {
-      mainWindow.maximize()
-    }
-  }
-})
-
-ipcMain.on('CLOSE_APP', () => {
-  if (mainWindow) mainWindow.close()
-})
-
+// --- APP READY ---
 app.whenReady().then(() => {
   electronApp.setAppUserModelId('com.electron')
-  // Inicializar ruta y cargar dispositivos de confianza
+  
   inicializarRutaConfianza()
   trustedDevices = cargarDispositivosConfianza()
-  console.log(`[TRUST] Dispositivos de confianza al iniciar: ${trustedDevices.length}`, JSON.stringify(trustedDevices))
+  console.log(`Dispositivos cargados: ${trustedDevices.length}`)
 
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
   })
 
-  mainWindow = createWindow()
+  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
+     mainWindow = createWindow()
+     mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
+  } else {
+     try {
+       const staticServer = serveApp()
+       staticServer.on('error', (err) => console.error(`Server Error: ${err.message}`))
+       
+       staticServer.listen(0, 'localhost', () => {
+          try {
+            const port = staticServer.address().port
+            console.log(`Server listening on port ${port}`)
+            
+            mainWindow = createWindow()
+            
+            const url = `http://localhost:${port}`
+            mainWindow.loadURL(url).catch(e => console.error(`LoadURL Error: ${e.message}`))
+            
+          } catch (innerE) {
+            console.error(`Error inside listen callback: ${innerE.message}`)
+          }
+       })
+     } catch (e) {
+        console.error(`Error setting up server: ${e.message}`)
+     }
+  }
+
+  // Headers YouTube - DESACTIVAR EN PROD SI USAMOS LOCALHOST (Igualar a DEV)
+  /*
+  if (!is.dev) {
+    session.defaultSession.webRequest.onBeforeSendHeaders(
+      { urls: ['*://*.youtube.com/*', '*://*.google.com/*', '*://*.googlevideo.com/*'] },
+      (details, callback) => {
+        // ...
+        callback({ cancel: false, requestHeaders: details.requestHeaders })
+      }
+    )
+  }
+  */
 
   app.on('activate', function () {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
@@ -526,4 +239,260 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
     app.quit()
   }
+})
+
+// --- SERVIDORES UDP / WS / IPC ---
+
+// UDP Discovery
+const udpServer = dgram.createSocket('udp4')
+const DISCOVERY_PORT = 47777
+
+udpServer.on('error', (err) => {
+  console.error(`Error UDP: ${err.message}`)
+  udpServer.close()
+})
+
+udpServer.on('message', (msg, rinfo) => {
+  const message = msg.toString()
+  if (message.trim() === 'DISCOVER_PLAYAUDIO_REQUEST') {
+    const response = JSON.stringify({
+      type: 'DISCOVER_RESPONSE',
+      hostname: os.hostname(),
+      ip: getLocalIP(),
+      port: 47778
+    })
+    udpServer.send(response, rinfo.port, rinfo.address, (err) => {
+      if (err) console.error(`Error UDP response: ${err.message}`)
+    })
+  }
+})
+
+udpServer.bind(DISCOVERY_PORT, () => {
+  console.log(`UDP escuchando en ${DISCOVERY_PORT}`)
+})
+
+// WebSocket Server
+const wss = new WebSocketServer({ port: 47778 })
+
+function broadcast(data) {
+  wss.clients.forEach((client) => {
+    if (client.readyState === 1) client.send(JSON.stringify(data))
+  })
+}
+
+function sendAppStatus() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    const status = {
+      connectedClients: wss.clients.size,
+      queueSize: currentQueue.length,
+      queue: currentQueue,
+      suggestedTracks: suggestedTracks,
+      playbackSettings: playbackSettings
+    }
+    mainWindow.webContents.send('APP_STATUS', status)
+  }
+}
+
+// WebSocket Logic
+let pendingPairRequests = new Map()
+
+wss.on('connection', async (ws) => {
+  ws.isPaired = false
+  sendAppStatus()
+
+  ws.on('close', () => sendAppStatus())
+
+  ws.on('message', async (message) => {
+    try {
+      const msgString = message.toString()
+      const data = JSON.parse(msgString)
+
+      if (data.type === 'PAIR_REQUEST') {
+        const deviceName = data.deviceName || 'Dispositivo Desconocido'
+        const esConfianza = trustedDevices.some(d => d.name === deviceName)
+        
+        if (esConfianza) {
+          ws.isPaired = true
+          ws.send(JSON.stringify({ type: 'PAIR_ACCEPTED' }))
+          if (mainWindow) {
+            mainWindow.webContents.send('CLIENT_CONNECTED')
+            setImmediate(() => {
+              if (mainWindow && !mainWindow.isDestroyed()) {
+                 mainWindow.webContents.send('SET_IP', getLocalIP())
+              }
+            })
+          }
+          return
+        }
+
+        const deviceId = Math.random().toString(36).substring(7)
+        pendingPairRequests.set(deviceId, { ws, deviceName })
+        if (mainWindow) {
+          mainWindow.webContents.send('PAIR_REQUEST_UI', { deviceName, deviceId })
+          if (mainWindow.isMinimized()) mainWindow.restore()
+          mainWindow.focus()
+        }
+        return
+      }
+
+      if (data.type === 'SET_VOLUME') {
+        await loudness.setVolume(data.value)
+        broadcast({ type: 'STATE_CHANGED', volume: data.value, muted: false }) // Simplificado
+      } else if (data.type === 'TOGGLE_MUTE') {
+        const currentMute = await loudness.getMuted()
+        await loudness.setMuted(!currentMute)
+        broadcast({ type: 'STATE_CHANGED', volume: await loudness.getVolume(), muted: !currentMute })
+      } else if (data.type === 'MUSIC_PLAY') {
+         if (mainWindow) mainWindow.webContents.send('MUSIC_PLAY', data.url)
+         currentTrackUrl = data.url
+      } else if (data.type === 'MUSIC_PAUSE') {
+         if (mainWindow) mainWindow.webContents.send('MUSIC_PAUSE')
+      } else if (data.type === 'SET_MUSIC_VOLUME') {
+         if (mainWindow) mainWindow.webContents.send('SET_MUSIC_VOLUME', data.value)
+      } else if (data.type === 'MUSIC_SEEK') {
+         if (mainWindow) mainWindow.webContents.send('MUSIC_SEEK', data.value)
+      } else if (data.type === 'SYNC_QUEUE') {
+         currentQueue = data.queue || []
+         sendAppStatus()
+      } else if (data.type === 'SYNC_SETTINGS') {
+         playbackSettings = {
+            repeatMode: data.repeatMode || 'none',
+            autoplay: data.autoplay || false
+         }
+      } else if (data.type === 'GET_QUEUE') {
+         ws.send(JSON.stringify({ type: 'RESTORE_QUEUE', queue: currentQueue }))
+      } else if (data.type === 'SYNC_SUGGESTIONS') {
+         suggestedTracks = data.suggestions || []
+      } else if (data.type === 'DISCONNECT_CLIENT') {
+         ws.close()
+      }
+    } catch (e) {
+      console.error(`WS Message Error: ${e.message}`)
+    }
+  })
+  
+  try {
+    const vol = await loudness.getVolume()
+    const muted = await loudness.getMuted()
+    ws.send(JSON.stringify({ type: 'STATE_CHANGED', volume: vol, muted: muted }))
+  } catch (e) {}
+})
+
+// Polling Volumen
+let lastVolume = 0
+let lastMuted = false
+setInterval(async () => {
+  try {
+    const vol = await loudness.getVolume()
+    const muted = await loudness.getMuted()
+    if (vol !== lastVolume || muted !== lastMuted) {
+      lastVolume = vol
+      lastMuted = muted
+      broadcast({ type: 'STATE_CHANGED', volume: vol, muted: muted })
+    }
+  } catch {}
+}, 1000)
+
+// --- IPC HANDLERS ---
+
+ipcMain.on('DISCONNECT_DEVICE', () => {
+  if (mainWindow) {
+    mainWindow.webContents.send('MUSIC_PAUSE')
+    mainWindow.webContents.send('MUSIC_STOP')
+  }
+  currentQueue = [] 
+  wss.clients.forEach((client) => {
+    if (client.readyState === 1) {
+      client.send(JSON.stringify({ type: 'FORCE_DISCONNECT' }))
+      client.close()
+    }
+  })
+  sendAppStatus()
+  if (mainWindow) mainWindow.webContents.send('CLIENT_DISCONNECTED')
+})
+
+ipcMain.on('PAIR_RESPONSE', (event, { deviceId, accepted, trusted }) => {
+  const pending = pendingPairRequests.get(deviceId)
+  if (pending && pending.ws && pending.ws.readyState === 1) {
+    if (accepted) {
+      pending.ws.isPaired = true
+      pending.ws.send(JSON.stringify({ type: 'PAIR_ACCEPTED' }))
+      if (trusted) {
+        const yaExiste = trustedDevices.some(d => d.name === pending.deviceName)
+        if (!yaExiste) {
+          trustedDevices.push({ name: pending.deviceName, date: new Date().toISOString() })
+          guardarDispositivosConfianza(trustedDevices)
+        }
+      }
+      if (mainWindow) mainWindow.webContents.send('CLIENT_CONNECTED')
+    } else {
+      pending.ws.send(JSON.stringify({ type: 'PAIR_REJECTED' }))
+      pending.ws.close()
+    }
+  }
+  pendingPairRequests.delete(deviceId)
+})
+
+ipcMain.on('MUSIC_PROGRESS', (event, data) => {
+  broadcast({ type: 'MUSIC_PROGRESS', ...data })
+})
+
+ipcMain.on('MUSIC_ENDED', () => {
+  if (wss.clients.size > 0) {
+    broadcast({ type: 'MUSIC_ENDED' })
+  } else {
+    // Modo Autonomo
+    const cleanUrl = (url) => url ? url.replace(/#t=\d+$/, '') : ''
+    const currentClean = cleanUrl(currentTrackUrl)
+    let currentIndex = currentQueue.findIndex(t => cleanUrl(t.url) === currentClean)
+    
+    if (currentIndex === -1 && currentTrackUrl) {
+       currentIndex = currentQueue.findIndex(t => t.url && t.url.includes(currentClean))
+    }
+    if (currentIndex === -1) currentIndex = -1
+
+    let nextIndex = -1
+    if (playbackSettings.repeatMode === 'single') {
+       nextIndex = currentIndex
+       if (currentIndex === -1 && currentQueue.length > 0) nextIndex = 0
+    } else {
+       nextIndex = currentIndex + 1
+       if (nextIndex >= currentQueue.length) {
+          if (playbackSettings.repeatMode === 'all') {
+             nextIndex = 0
+          } else {
+             nextIndex = -1
+          }
+       }
+    }
+
+    if (nextIndex >= 0 && nextIndex < currentQueue.length) {
+       const nextTrack = currentQueue[nextIndex]
+       currentTrackUrl = nextTrack.url
+       if (mainWindow) mainWindow.webContents.send('MUSIC_PLAY', nextTrack.url)
+    } else {
+       if (playbackSettings.autoplay && suggestedTracks.length > 0) {
+          const suggestion = suggestedTracks.shift()
+          currentQueue.push(suggestion)
+          currentTrackUrl = suggestion.url
+          if (mainWindow) mainWindow.webContents.send('MUSIC_PLAY', suggestion.url)
+          sendAppStatus()
+       }
+    }
+  }
+})
+
+ipcMain.handle('GET_TRUSTED_DEVICES', () => trustedDevices)
+ipcMain.handle('REMOVE_TRUSTED_DEVICE', (event, deviceName) => {
+  trustedDevices = trustedDevices.filter((d) => d.name !== deviceName)
+  guardarDispositivosConfianza(trustedDevices)
+  return trustedDevices
+})
+
+ipcMain.on('MINIMIZE_APP', () => {
+  if (mainWindow) mainWindow.minimize()
+})
+
+ipcMain.on('CLOSE_APP', () => {
+  if (mainWindow) mainWindow.close()
 })

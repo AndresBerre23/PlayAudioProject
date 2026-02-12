@@ -16,6 +16,10 @@ win:
   # icon: build/icon.png
   target: nsis
   forceCodeSigning: false
+  protocols:
+    - name: PlayAudio App
+      schemes:
+        - app
 nsis:
   artifactName: ${productName}-Setup-${version}.${ext}
   shortcutName: ${productName}
