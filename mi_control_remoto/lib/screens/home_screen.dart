@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:mi_control_remoto/providers/audio_provider.dart';
 import 'dart:ui';
 import 'package:mi_control_remoto/services/discovery_service.dart';
+import 'package:mi_control_remoto/widgets/equalizer_loading.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -157,7 +158,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   Widget _buildContent(BuildContext context, AudioProvider provider) {
     if (provider.status == ConnectionStatus.connected) {
       return const Center(
-        child: CircularProgressIndicator(color: Color(0xFF00C6FF)),
+        child: EqualizerLoading(),
       );
     } else if (provider.status == ConnectionStatus.waitingForApproval) {
       return _buildWaitingApprovalPanel(context);
@@ -194,7 +195,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const CircularProgressIndicator(color: Color(0xFF00C6FF)),
+          const EqualizerLoading(),
           const SizedBox(height: 30),
           Text(
             "Esperando confirmación en PC...",
@@ -281,7 +282,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
             child: provider.foundDevices.isEmpty
                 ? Center(
                     child: provider.status == ConnectionStatus.searching
-                        ? const CircularProgressIndicator(color: Colors.white24)
+                        ? const EqualizerLoading(color: Colors.white24, width: 40, height: 25)
                         : Text(
                             "No se encontraron dispositivos",
                             style: TextStyle(color: Colors.white.withOpacity(0.3)),

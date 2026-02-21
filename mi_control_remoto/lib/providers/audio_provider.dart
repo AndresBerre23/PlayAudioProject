@@ -67,6 +67,26 @@ class AudioProvider with ChangeNotifier {
   bool _isLoadingLyrics = false;
   String _lastLyricsKey = ''; // Para no buscar repetidas veces la misma cancion
 
+  // Settings de Reproduccion
+  int _audioQuality = 1; // 0=baja, 1=media, 2=alta
+  List<double> _equalizerBands = List.filled(10, 0.0);
+  String _equalizerPreset = 'Personalizado';
+  bool _skipSilence = false;
+  bool _mixMode = false;
+  int _mixTransitionDuration = 5; // 3-15 segundos
+
+  // Presets de ecualizador
+  static const Map<String, List<double>> _equalizerPresets = {
+    'Normal': [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    'Rock': [4, 3, 2, 0, -1, -1, 0, 2, 3, 4],
+    'Pop': [-1, 1, 3, 4, 3, 1, -1, -1, -1, -1],
+    'Jazz': [3, 2, 1, 2, -1, -1, 0, 1, 2, 3],
+    'Clásica': [4, 3, 2, 1, -1, -1, 0, 2, 3, 4],
+    'Bass Boost': [5, 4, 3, 1, 0, 0, 0, 0, 0, 0],
+    'Electronic': [4, 3, 1, 0, -2, -1, 0, 2, 4, 5],
+    'Personalizado': [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  };
+
   // Valoracion del video actual
   String _valoracionActual = 'none';
   double get volume => _volume;
@@ -98,6 +118,15 @@ class AudioProvider with ChangeNotifier {
   bool get isLoadingLyrics => _isLoadingLyrics;
   String get valoracionActual => _valoracionActual;
   YouTubeService get youtubeService => _youtubeService;
+
+  // Getters Settings
+  int get audioQuality => _audioQuality;
+  List<double> get equalizerBands => _equalizerBands;
+  String get equalizerPreset => _equalizerPreset;
+  bool get skipSilence => _skipSilence;
+  bool get mixMode => _mixMode;
+  int get mixTransitionDuration => _mixTransitionDuration;
+  Map<String, List<double>> get equalizerPresets => _equalizerPresets;
 
   AudioProvider() {
     _socketService.onDataCallback = _onDataReceived;
@@ -131,9 +160,46 @@ class AudioProvider with ChangeNotifier {
 
   String _ultimoNombreDispositivo = 'Movil Flutter';
   Future<void> _init() async {
+    // Cargar settings primero
+    await _cargarSettings();
     // Iniciar ambas tareas en paralelo (no awaitamos tryRestoreSession para no bloquear checkAutoConnect)
     tryRestoreSession();
     _checkAutoConnect();
+  }
+
+  // Cargar settings desde SharedPreferences
+  Future<void> _cargarSettings() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _audioQuality = prefs.getInt('audioQuality') ?? 1;
+      _skipSilence = prefs.getBool('skipSilence') ?? false;
+      _mixMode = prefs.getBool('mixMode') ?? false;
+      _mixTransitionDuration = prefs.getInt('mixTransitionDuration') ?? 5;
+      
+      // Cargar preset
+      _equalizerPreset = prefs.getString('equalizerPreset') ?? 'Normal';
+      _equalizerBands = List<double>.from(
+        prefs.getStringList('equalizerBands')?.map((e) => double.tryParse(e) ?? 0.0) 
+        ?? _equalizerPresets[_equalizerPreset] ?? List.filled(10, 0.0)
+      );
+    } catch (e) {
+      debugPrint('Error cargando settings: $e');
+    }
+  }
+
+  // Guardar settings en SharedPreferences
+  Future<void> _guardarSettings() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt('audioQuality', _audioQuality);
+      await prefs.setBool('skipSilence', _skipSilence);
+      await prefs.setBool('mixMode', _mixMode);
+      await prefs.setInt('mixTransitionDuration', _mixTransitionDuration);
+      await prefs.setString('equalizerPreset', _equalizerPreset);
+      await prefs.setStringList('equalizerBands', _equalizerBands.map((e) => e.toString()).toList());
+    } catch (e) {
+      debugPrint('Error guardando settings: $e');
+    }
   }
 
   // Auto-conectar si hay IP guardada
@@ -277,16 +343,19 @@ class AudioProvider with ChangeNotifier {
         pcVideoId = RegExp(r'vi/([^/]+)/').firstMatch(pcThumbnail)?.group(1) ?? '';
       }
 
-      // Determinar si algo cambió relevante
-      final bool titleChanged = pcTitle.isNotEmpty && _currentVideoTitle != pcTitle;
-      final bool thumbnailChanged = pcThumbnail.isNotEmpty && _currentVideoThumbnail != pcThumbnail;
-      final bool trackMissing = _currentTrack == null && pcTitle.isNotEmpty;
+      // Solo actualizar si el videoId es el mismo o si no hay track actual
+      // Esto evita que datos incorrectos del PC sobrescriban el thumbnail correcto
+      final bool esMismoVideo = _currentTrack != null && 
+          _currentTrack!.videoId.isNotEmpty && 
+          _currentTrack!.videoId == pcVideoId;
+      final bool noHayTrack = _currentTrack == null || _currentTrack!.videoId.isEmpty;
 
-      if (titleChanged || thumbnailChanged || trackMissing) {
+      if (esMismoVideo || noHayTrack) {
+        // Actualizar datos del PC
         if (pcTitle.isNotEmpty) _currentVideoTitle = pcTitle;
         if (pcThumbnail.isNotEmpty) _currentVideoThumbnail = pcThumbnail;
         
-        // Construir el Clon del Track del PC
+        // Actualizar track
         _currentTrack = TrackInfo(
           videoId: pcVideoId,
           title: _currentVideoTitle,
@@ -294,10 +363,15 @@ class AudioProvider with ChangeNotifier {
           thumbnailUrl: _currentVideoThumbnail,
           url: pcVideoId.isNotEmpty ? 'https://www.youtube.com/watch?v=$pcVideoId' : '',
         );
+      }
 
-        if (titleChanged || trackMissing) {
-          _fetchLyricsIfNeeded(_currentVideoTitle, pcAuthor);
-        }
+      // Actualizar tiempo y duracion siempre
+      _currentTime = (data['currentTime'] as num?)?.toDouble() ?? 0;
+      _totalDuration = (data['duration'] as num?)?.toDouble() ?? 0;
+
+      // Buscar letras si es nueva cancion y tenemos titulo
+      if (pcTitle.isNotEmpty) {
+        _fetchLyricsIfNeeded(_currentVideoTitle, pcAuthor);
       }
 
       // Usar el estado isPlaying que envia el PC
@@ -333,9 +407,10 @@ class AudioProvider with ChangeNotifier {
           duration: item['duration'] != null ? Duration(seconds: (item['duration'] as num).toInt()) : null,
         )).toList();
         
-        // Intentar restaurar indice actual si es posible, o resetear
-        if (_currentIndex >= _queue.length) {
-          _currentIndex = _queue.isEmpty ? -1 : 0;
+        // Solo restaurar indice si NO hay un track actual valido del PC
+        // Esto evita que se sobrescriba la cancion que esta sonando
+        if (_currentTrack == null && _queue.isNotEmpty) {
+          _currentIndex = 0;
         }
         notifyListeners();
       }
@@ -395,6 +470,67 @@ class AudioProvider with ChangeNotifier {
     _isMuted = !_isMuted;
     notifyListeners();
     _executeWhenConnected(() => _socketService.toggleMute());
+  }
+
+  // --- Settings de Reproduccion ---
+  void setAudioQuality(int quality) {
+    _audioQuality = quality;
+    notifyListeners();
+    _guardarSettings();
+    _syncPlaybackSettingsToPC();
+  }
+
+  void setEqualizerPreset(String preset) {
+    if (_equalizerPresets.containsKey(preset)) {
+      _equalizerPreset = preset;
+      _equalizerBands = List.from(_equalizerPresets[preset]!);
+      notifyListeners();
+      _guardarSettings();
+      _syncPlaybackSettingsToPC();
+    }
+  }
+
+  void setEqualizerBand(int bandIndex, double value) {
+    if (bandIndex >= 0 && bandIndex < _equalizerBands.length) {
+      _equalizerBands[bandIndex] = value;
+      _equalizerPreset = 'Personalizado';
+      notifyListeners();
+      _guardarSettings();
+      _syncPlaybackSettingsToPC();
+    }
+  }
+
+  void setSkipSilence(bool value) {
+    _skipSilence = value;
+    notifyListeners();
+    _guardarSettings();
+    _syncPlaybackSettingsToPC();
+  }
+
+  void setMixMode(bool value) {
+    _mixMode = value;
+    notifyListeners();
+    _guardarSettings();
+    _syncPlaybackSettingsToPC();
+  }
+
+  void setMixTransitionDuration(int seconds) {
+    _mixTransitionDuration = seconds.clamp(3, 15);
+    notifyListeners();
+    _guardarSettings();
+    _syncPlaybackSettingsToPC();
+  }
+
+  void _syncPlaybackSettingsToPC() {
+    if (isConnected) {
+      _socketService.syncPlaybackSettings(
+        audioQuality: _audioQuality,
+        skipSilence: _skipSilence,
+        mixMode: _mixMode,
+        mixTransitionDuration: _mixTransitionDuration,
+        equalizerBands: _equalizerBands,
+      );
+    }
   }
 
   // --- Música Remota ---
@@ -596,13 +732,23 @@ class AudioProvider with ChangeNotifier {
   // Alternar play/pause
   void togglePlayPause() {
     if (_isPlayingMusic) {
+      // Esta reproduciendo: pausar
       pauseMusic();
     } else {
-      // Si hay track actual, reanudar
-      if (_currentTrack != null) {
+      // Esta en pausa: reanudar
+      // Solo enviar play si hay un track con URL valida
+      if (_currentTrack != null && _currentTrack!.url.isNotEmpty) {
         _isPlayingMusic = true;
         notifyListeners();
-        _socketService.playMusic(_currentTrack!.url);
+        // Incluir tiempo actual en la URL para reanudar desde donde estaba
+        String urlConTiempo = _currentTrack!.url;
+        if (_currentTime > 0) {
+          urlConTiempo = '${_currentTrack!.url}#t=${_currentTime.round()}';
+        }
+        _socketService.playMusic(urlConTiempo);
+      } else if (isConnected) {
+        // Si no hay track local pero hay conexion, pedir estado al PC
+        _socketService.requestCurrentState();
       }
     }
   }

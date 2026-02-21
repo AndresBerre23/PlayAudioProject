@@ -9,10 +9,35 @@ function Reproductor({ url, playing, volume, queue, onVideoIdChange, playbackSet
   const [videoId, setVideoId] = useState(null)
   const [thumbnail, setThumbnail] = useState(null)
   const progressIntervalRef = useRef(null)
+  const mixModeRef = useRef(false)
+  const mixDurationRef = useRef(5)
 
-  // Extraer ID del video
+  // Escuchar cambios en playbackSettings
+  useEffect(() => {
+    if (window.electron && window.electron.onPlaybackSettings) {
+      const cleanup = window.electron.onPlaybackSettings((settings) => {
+        mixModeRef.current = settings.mixMode || false
+        mixDurationRef.current = settings.mixTransitionDuration || 5
+      })
+      return cleanup
+    }
+  }, [])
+
+  // Sincronizar mixMode con prop
+  useEffect(() => {
+    if (playbackSettings) {
+      mixModeRef.current = playbackSettings.mixMode || false
+      mixDurationRef.current = playbackSettings.mixTransitionDuration || 5
+    }
+  }, [playbackSettings])
+
+  // Extraer ID del video y tiempo inicial
   useEffect(() => {
     if (url) {
+      // Extraer tiempo del URL (#t=segundos)
+      const timeMatch = url.match(/#t=(\d+)/)
+      const startTime = timeMatch ? parseInt(timeMatch[1], 10) : 0
+      
       const cleanUrl = url.replace(/#t=\d+$/, '')
       const idMatch = cleanUrl.match(
         /(?:youtube\.com\/(?:[^/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?/\s]{11})/
@@ -23,11 +48,11 @@ function Reproductor({ url, playing, volume, queue, onVideoIdChange, playbackSet
         setThumbnail(`https://img.youtube.com/vi/${newId}/hqdefault.jpg`)
         if (onVideoIdChange) onVideoIdChange(newId)
       } else if (newId && newId === videoId && playerRef.current) {
-        // Mismo video (repeat single): reiniciar
-        if (playerRef.current.seekTo) {
-          playerRef.current.seekTo(0, true)
-          playerRef.current.playVideo()
+        // Mismo video: si hay tiempo inicial, hacer seek
+        if (startTime > 0 && playerRef.current.seekTo) {
+          playerRef.current.seekTo(startTime, true)
         }
+        playerRef.current.playVideo()
       }
     } else {
       // Sin URL = limpiar
@@ -113,8 +138,34 @@ function Reproductor({ url, playing, volume, queue, onVideoIdChange, playbackSet
             },
             'onStateChange': (event) => {
               if (event.data === 0) {
-                if (window.electron && window.electron.sendMusicEnded) {
-                  window.electron.sendMusicEnded()
+                // La canción terminó
+                if (mixModeRef.current && playerRef.current) {
+                  // Modo Mix activo: hacer crossfade gradual
+                  const player = playerRef.current
+                  const currentVol = player.getVolume()
+                  const duration = mixDurationRef.current * 1000 // convertir a ms
+                  const steps = 20
+                  const stepTime = duration / steps
+                  const volStep = currentVol / steps
+                  let currentStep = 0
+                  
+                  const fadeOut = setInterval(() => {
+                    currentStep++
+                    if (currentStep >= steps) {
+                      clearInterval(fadeOut)
+                      // Volumen llegó a 0, enviar evento de fin
+                      if (window.electron && window.electron.sendMusicEnded) {
+                        window.electron.sendMusicEnded()
+                      }
+                    } else {
+                      player.setVolume(currentVol - (volStep * currentStep))
+                    }
+                  }, stepTime)
+                } else {
+                  // Modo normal: terminar inmediatamente
+                  if (window.electron && window.electron.sendMusicEnded) {
+                    window.electron.sendMusicEnded()
+                  }
                 }
               }
               if (event.data === 1) {

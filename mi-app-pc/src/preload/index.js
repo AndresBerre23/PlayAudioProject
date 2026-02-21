@@ -79,5 +79,10 @@ contextBridge.exposeInMainWorld('electron', {
     ipcRenderer.on('REQUEST_PROGRESS', listener)
     return () => ipcRenderer.removeListener('REQUEST_PROGRESS', listener)
   },
+  onPlaybackSettings: (callback) => {
+    const listener = (_, settings) => callback(settings)
+    ipcRenderer.on('PLAYBACK_SETTINGS', listener)
+    return () => ipcRenderer.removeListener('PLAYBACK_SETTINGS', listener)
+  },
 })
 

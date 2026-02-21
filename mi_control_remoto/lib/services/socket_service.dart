@@ -209,6 +209,23 @@ class SocketService {
     });
   }
 
+  void syncPlaybackSettings({
+    required int audioQuality,
+    required bool skipSilence,
+    required bool mixMode,
+    required int mixTransitionDuration,
+    required List<double> equalizerBands,
+  }) {
+    _send({
+      'type': 'SYNC_PLAYBACK_SETTINGS',
+      'audioQuality': audioQuality,
+      'skipSilence': skipSilence,
+      'mixMode': mixMode,
+      'mixTransitionDuration': mixTransitionDuration,
+      'equalizerBands': equalizerBands,
+    });
+  }
+
   void syncSuggestions(List<Map<String, dynamic>> suggestions) {
     _send({
       'type': 'SYNC_SUGGESTIONS',

@@ -627,7 +627,7 @@ class _MusicScreenState extends State<MusicScreen> {
     );
   }
 
-  // Boton circular compacto
+  // Boton circular compact
   Widget _buildBotonAccion({
     required IconData icono,
     required Color color,

@@ -18,7 +18,15 @@ let trustedDevices = []
 let currentQueue = []
 let suggestedTracks = []
 let currentTrackUrl = ''
-let playbackSettings = { repeatMode: 'none', autoplay: false }
+let playbackSettings = { 
+  repeatMode: 'none', 
+  autoplay: false,
+  audioQuality: 1,
+  skipSilence: false,
+  mixMode: false,
+  mixTransitionDuration: 5,
+  equalizerBands: [0,0,0,0,0,0,0,0,0,0]
+}
 let TRUSTED_FILE = ''
 
 // --- CONFIGURACION APP ---
@@ -354,12 +362,23 @@ wss.on('connection', async (ws) => {
       } else if (data.type === 'SYNC_QUEUE') {
          currentQueue = data.queue || []
          sendAppStatus()
-      } else if (data.type === 'SYNC_SETTINGS') {
-         playbackSettings = {
-            repeatMode: data.repeatMode || 'none',
-            autoplay: data.autoplay || false
-         }
-      } else if (data.type === 'GET_QUEUE') {
+       } else if (data.type === 'SYNC_SETTINGS') {
+          playbackSettings = {
+             repeatMode: data.repeatMode || 'none',
+             autoplay: data.autoplay || false
+          }
+       } else if (data.type === 'SYNC_PLAYBACK_SETTINGS') {
+          playbackSettings = {
+             ...playbackSettings,
+             audioQuality: data.audioQuality || 1,
+             skipSilence: data.skipSilence || false,
+             mixMode: data.mixMode || false,
+             mixTransitionDuration: data.mixTransitionDuration || 5,
+             equalizerBands: data.equalizerBands || [0,0,0,0,0,0,0,0,0,0]
+          }
+          // Enviar al renderer
+          if (mainWindow) mainWindow.webContents.send('PLAYBACK_SETTINGS', playbackSettings)
+       } else if (data.type === 'GET_QUEUE') {
          ws.send(JSON.stringify({ type: 'RESTORE_QUEUE', queue: currentQueue }))
       } else if (data.type === 'SYNC_SUGGESTIONS') {
          suggestedTracks = data.suggestions || []
