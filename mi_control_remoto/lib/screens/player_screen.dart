@@ -2,7 +2,8 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:webview_flutter/webview_flutter.dart';
+import 'package:youtube_player_flutter/youtube_player_flutter.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../providers/audio_provider.dart';
 import '../widgets/cola_reproduccion_sheet.dart';
 
@@ -16,20 +17,97 @@ class PlayerScreen extends StatefulWidget {
 
 class _PlayerScreenState extends State<PlayerScreen> {
   bool _videoFondoActivo = false;
-  WebViewController? _webController;
+  bool _mostrarLetra = false;
+  bool _isVideoReady = false;
+  YoutubePlayerController? _ytController;
+  final ScrollController _letrasScrollController = ScrollController();
+  
   String? _videoIdActual;
 
-  // Cargar video en WebView
+  @override
+  void initState() {
+    super.initState();
+    _cargarPreferenciaVideoFondo();
+    // Solicitar estado actual al PC al abrir
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final provider = Provider.of<AudioProvider>(context, listen: false);
+      provider.solicitarEstadoActual();
+    });
+  }
+
+  // Cargar preferencia guardada
+  Future<void> _cargarPreferenciaVideoFondo() async {
+    final prefs = await SharedPreferences.getInstance();
+    setState(() {
+      _videoFondoActivo = prefs.getBool('videoFondoActivo') ?? false;
+    });
+  }
+
+  // Guardar preferencia
+  Future<void> _guardarPreferenciaVideoFondo(bool valor) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('videoFondoActivo', valor);
+  }
+
+  // Cargar video en YoutubePlayer
   void _cargarVideoFondo(String videoId) {
-    if (_videoIdActual == videoId && _webController != null) return;
+    if (_videoIdActual == videoId) return;
     _videoIdActual = videoId;
-    final controller = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setBackgroundColor(const Color(0xFF0F0F1A))
-      ..loadRequest(Uri.parse(
-        'https://www.youtube.com/embed/$videoId?autoplay=1&mute=1&controls=0&showinfo=0&loop=1&playlist=$videoId&playsinline=1',
-      ));
-    setState(() => _webController = controller);
+    
+    setState(() {
+      _isVideoReady = false;
+    });
+
+    final crearControlador = () {
+      _ytController = YoutubePlayerController(
+        initialVideoId: videoId,
+        flags: const YoutubePlayerFlags(
+          autoPlay: true,
+          mute: true,
+          disableDragSeek: true,
+          loop: true,
+          isLive: false,
+          forceHD: true,
+          enableCaption: false,
+          hideControls: true,
+          hideThumbnail: true,
+        ),
+      );
+      // Forzar mute en cuanto esté listo para solventar bug del flag mute en iOS/Android
+      _ytController!.addListener(() {
+         if (_ytController!.value.isReady) {
+            _ytController!.mute();
+            _ytController!.setVolume(0);
+         }
+         // Mostramos el video recien cuando arranca a reproducirse para evitar el circulo de carga nativo
+         if (_ytController!.value.playerState == PlayerState.playing && !_isVideoReady) {
+            setState(() {
+              _isVideoReady = true;
+            });
+         }
+      });
+      setState(() {});
+    };
+    
+    if (_ytController != null) {
+      // Destruimos por completo siempre el controlador viejo ya que reusarlo o inyectar .load en background causa retención visual del video anterior en el layer subyacente de Flutter
+      final viejoControlador = _ytController;
+      _ytController = null;
+      setState(() {}); // Forzar desmonte
+      Future.delayed(const Duration(milliseconds: 100), () {
+        viejoControlador?.dispose();
+        crearControlador();
+      });
+    } else {
+      crearControlador();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ytController?.dispose();
+    _letrasScrollController.dispose();
+    super.dispose();
   }
 
   // Mostrar SnackBar con feedback
@@ -87,26 +165,64 @@ class _PlayerScreenState extends State<PlayerScreen> {
         final repeatMode = provider.repeatMode;
         final valoracion = provider.valoracionActual;
 
+        // Extraemos videoId (ya sea del track actual o parcheando el thumbnail si viene de PC)
+        final String currentVideoId = provider.currentTrack?.videoId ?? 
+            (thumbnail.isNotEmpty ? RegExp(r'vi/([^/]+)/').firstMatch(thumbnail)?.group(1) ?? '' : '');
+
+        // Si el video de fondo está activo y la canción cambió, cargamos el nuevo video
+        if (_videoFondoActivo && currentVideoId.isNotEmpty && _videoIdActual != currentVideoId) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _cargarVideoFondo(currentVideoId);
+          });
+        }
+
         return Scaffold(
-          backgroundColor: const Color(0xFF0F0F1A),
+          backgroundColor: Colors.transparent, // Hacer transparente para ver el video detrás
           body: Stack(
             children: [
-              // Fondo con video real (WebView) o thumbnail segun toggle
-              if (_videoFondoActivo && _webController != null)
+              // Fondo con video real (YoutubePlayer) o thumbnail segun toggle
+              if (_videoFondoActivo && currentVideoId.isNotEmpty && _ytController != null)
                 Positioned.fill(
                   child: IgnorePointer(
                     child: Transform.scale(
-                      scale: 2.0,
-                      child: WebViewWidget(controller: _webController!),
+                      scale: 1.8, // Escalonamiento suave solo para recortar letterbox
+                      child: FittedBox(
+                        fit: BoxFit.cover,
+                        child: SizedBox(
+                          // Simulamos un reproductor de TV (alto completo del dispositivo, ancho 16:9 relacional)
+                          // Esto fuerza a que YouTube sirva al menos 720p/1080p nativo
+                          height: MediaQuery.of(context).size.height,
+                          width: MediaQuery.of(context).size.height * (16 / 9),
+                           child: AnimatedOpacity(
+                            duration: const Duration(milliseconds: 500),
+                            opacity: _isVideoReady ? 1.0 : 0.0,
+                            child: YoutubePlayer(
+                              key: ValueKey('yt_player_$currentVideoId'),
+                              controller: _ytController!,
+                              showVideoProgressIndicator: false,
+                              progressIndicatorColor: Colors.transparent,
+                              bufferIndicator: const SizedBox(), // Quita el circulo de carga
+                              onReady: () {
+                                _ytController!.setVolume(0); // Silenciar
+                              },
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              if (_videoFondoActivo && _webController != null)
+              // Desenfoque sobre el video en vista normal
+              if (_videoFondoActivo && currentVideoId.isNotEmpty && _ytController != null)
                 Positioned.fill(
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 25, sigmaY: 25),
-                    child: Container(
-                      color: const Color(0xFF0F0F1A).withOpacity(0.4),
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 300),
+                    opacity: !_mostrarLetra ? 1.0 : 0.0,
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5), // Blur base
+                      child: Container(
+                        color: const Color(0xFF0F0F1A).withOpacity(0.4), // Overlay más oscuro
+                      ),
                     ),
                   ),
                 ),
@@ -123,25 +239,29 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     ),
                   ),
                 ),
-              // Gradiente sobre el fondo
+              // Gradiente sobre el fondo (oculto en modo letra para que el video brille)
               Positioned.fill(
-                child: Container(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: _videoFondoActivo
-                          ? [
-                              Colors.transparent,
-                              const Color(0xFF0F0F1A).withOpacity(0.3),
-                              const Color(0xFF0F0F1A).withOpacity(0.7),
-                            ]
-                          : [
-                              Colors.transparent,
-                              const Color(0xFF0F0F1A),
-                              const Color(0xFF0F0F1A),
-                            ],
-                      stops: const [0.0, 0.4, 1.0],
+                child: AnimatedOpacity(
+                  duration: const Duration(milliseconds: 300),
+                  opacity: !_mostrarLetra ? 1.0 : 0.0,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: _videoFondoActivo
+                            ? [
+                                const Color(0xFF0F0F1A).withOpacity(0.2), // Techo semi-transparente
+                                const Color(0xFF0F0F1A).withOpacity(0.6), // Centro oscurecido
+                                const Color(0xFF0F0F1A), // Base sólida
+                              ]
+                            : [
+                                Colors.transparent,
+                                const Color(0xFF0F0F1A),
+                                const Color(0xFF0F0F1A),
+                              ],
+                        stops: const [0.0, 0.4, 1.0],
+                      ),
                     ),
                   ),
                 ),
@@ -152,25 +272,41 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   children: [
                     // Barra superior
                     _buildBarraSuperior(context, provider),
-                    const Spacer(flex: 1),
-                    // Portada
-                    _buildPortada(thumbnail),
-                    const SizedBox(height: 20),
-                    // Botones like/dislike
-                    _buildBotonesValoracion(provider, valoracion),
-                    const SizedBox(height: 10),
-                    // Info de la cancion
-                    _buildInfoCancion(title, author),
-                    const SizedBox(height: 25),
-                    // Barra de progreso
-                    _buildBarraProgreso(context, provider, current, total),
-                    const SizedBox(height: 20),
-                    // Controles principales
-                    _buildControles(provider, isPlaying, repeatMode),
-                    const SizedBox(height: 20),
-                    // Barra inferior (volumen + cola)
-                    _buildBarraInferior(context, provider),
-                    const Spacer(flex: 1),
+                    
+                    Expanded(
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 300),
+                        transitionBuilder: (Widget child, Animation<double> animation) {
+                          return FadeTransition(opacity: animation, child: child);
+                        },
+                        child: _mostrarLetra
+                            ? _buildLetrasSincronizadas(provider, current)
+                            : Column(
+                                key: const ValueKey('PlayerControls'),
+                                children: [
+                                  const Spacer(flex: 1),
+                                  // Portada
+                                  _buildPortada(thumbnail),
+                                  const SizedBox(height: 20),
+                                  // Botones like/dislike
+                                  _buildBotonesValoracion(provider, valoracion),
+                                  const SizedBox(height: 10),
+                                  // Info de la cancion
+                                  _buildInfoCancion(title, author),
+                                  const SizedBox(height: 25),
+                                  // Barra de progreso
+                                  _buildBarraProgreso(context, provider, current, total),
+                                  const SizedBox(height: 20),
+                                  // Controles principales
+                                  _buildControles(provider, isPlaying, repeatMode),
+                                  const SizedBox(height: 20),
+                                  // Barra inferior (volumen + cola)
+                                  _buildBarraInferior(context, provider),
+                                  const Spacer(flex: 1),
+                                ],
+                              ),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -184,14 +320,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   // Barra superior con boton volver
   Widget _buildBarraSuperior(BuildContext context, AudioProvider provider) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      child: Row(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Stack(
+        alignment: Alignment.center,
         children: [
-          IconButton(
-            icon: const Icon(Icons.keyboard_arrow_down, color: Colors.white, size: 32),
-            onPressed: () => Navigator.pop(context),
-          ),
-          const Spacer(),
+          // Centro absoluto
           Text(
             'REPRODUCIENDO',
             style: GoogleFonts.rajdhani(
@@ -201,57 +334,80 @@ class _PlayerScreenState extends State<PlayerScreen> {
               letterSpacing: 2,
             ),
           ),
-          const Spacer(),
-          // Toggle video fondo
-          GestureDetector(
-            onTap: () {
-              setState(() => _videoFondoActivo = !_videoFondoActivo);
-              if (_videoFondoActivo) {
-                final videoId = provider.currentTrack?.videoId ?? '';
-                if (videoId.isNotEmpty) _cargarVideoFondo(videoId);
-              }
-              _mostrarFeedback(
-                _videoFondoActivo ? 'Video fondo activado' : 'Video fondo desactivado',
-                icono: Icons.wallpaper,
-              );
-            },
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: _videoFondoActivo
-                      ? const Color(0xFF00C6FF)
-                      : Colors.white24,
-                ),
-                color: _videoFondoActivo
-                    ? const Color(0xFF00C6FF).withOpacity(0.15)
-                    : Colors.transparent,
+          // Botones a los lados
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              // Izquierda: Volver
+              IconButton(
+                icon: const Icon(Icons.keyboard_arrow_down, color: Colors.white, size: 32),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
+                onPressed: () => Navigator.pop(context),
               ),
-              child: Row(
+              // Derecha: Acciones
+              Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    Icons.wallpaper,
-                    color: _videoFondoActivo
-                        ? const Color(0xFF00C6FF)
-                        : Colors.white38,
-                    size: 16,
+                  // Toggle Letra
+                  GestureDetector(
+                    onTap: () {
+                      setState(() => _mostrarLetra = !_mostrarLetra);
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: _mostrarLetra ? const Color(0xFF00C6FF).withOpacity(0.2) : Colors.transparent,
+                      ),
+                      child: Icon(
+                        Icons.lyrics,
+                        color: _mostrarLetra ? const Color(0xFF00C6FF) : Colors.white54,
+                        size: 22,
+                      ),
+                    ),
                   ),
-                  const SizedBox(width: 4),
-                  Text(
-                    _videoFondoActivo ? 'ON' : 'OFF',
-                    style: GoogleFonts.rajdhani(
-                      color: _videoFondoActivo
-                          ? const Color(0xFF00C6FF)
-                          : Colors.white38,
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
+                  const SizedBox(width: 8),
+                  // Toggle video fondo
+                  GestureDetector(
+                    onTap: () {
+                      setState(() => _videoFondoActivo = !_videoFondoActivo);
+                      _guardarPreferenciaVideoFondo(_videoFondoActivo);
+                      if (_videoFondoActivo) {
+                        String videoId = provider.currentTrack?.videoId ?? '';
+                        if (videoId.isEmpty && provider.currentVideoThumbnail.isNotEmpty) {
+                          videoId = RegExp(r'vi/([^/]+)/').firstMatch(provider.currentVideoThumbnail)?.group(1) ?? '';
+                        }
+                        if (videoId.isNotEmpty) _cargarVideoFondo(videoId);
+                      } else {
+                        // Detenemos el video si se apaga para ahorrar recursos
+                        _ytController?.pause();
+                      }
+                      _mostrarFeedback(
+                        _videoFondoActivo ? 'Fondo animado ON' : 'Fondo animado OFF',
+                        icono: Icons.wallpaper,
+                      );
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: _videoFondoActivo
+                            ? const Color(0xFF00C6FF).withOpacity(0.2)
+                            : Colors.transparent,
+                      ),
+                      child: Icon(
+                        Icons.wallpaper,
+                        color: _videoFondoActivo
+                            ? const Color(0xFF00C6FF)
+                            : Colors.white54,
+                        size: 22,
+                      ),
                     ),
                   ),
                 ],
               ),
-            ),
+            ],
           ),
         ],
       ),
@@ -695,6 +851,205 @@ class _PlayerScreenState extends State<PlayerScreen> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (_) => const ColaReproduccionSheet(),
+    );
+  }
+
+  // Vista de Letras (Karaoke)
+  Widget _buildLetrasSincronizadas(AudioProvider provider, double current) {
+    if (provider.isLoadingLyrics) {
+      return const Center(child: CircularProgressIndicator(color: Color(0xFF00C6FF)));
+    }
+    
+    final lyrics = provider.currentLyrics;
+    final bool hayLetras = lyrics != null && lyrics.isNotEmpty;
+
+    // Calcular indice activo
+    int activeIndex = 0;
+    if (hayLetras) {
+      for (int i = 0; i < lyrics.length; i++) {
+        if (lyrics[i].time.inMilliseconds / 1000 <= current + 0.5) {
+          activeIndex = i;
+        } else {
+          break;
+        }
+      }
+      // Scroll suave a la posicion activa
+      if (_letrasScrollController.hasClients) {
+        final offset = activeIndex * 60.0;
+        _letrasScrollController.animateTo(
+          offset,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeInOut,
+        );
+      }
+    }
+
+    return Stack(
+      children: [
+        // Contenido de letras o aviso
+        if (hayLetras)
+          ShaderMask(
+            shaderCallback: (Rect bounds) {
+              return const LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Colors.transparent, Colors.white, Colors.white, Colors.transparent],
+                stops: [0.0, 0.2, 0.8, 1.0],
+              ).createShader(bounds);
+            },
+            child: ListView.builder(
+              controller: _letrasScrollController,
+              physics: const BouncingScrollPhysics(),
+              itemCount: lyrics!.length,
+              padding: EdgeInsets.symmetric(
+                vertical: MediaQuery.of(context).size.height * 0.35, 
+                horizontal: 20,
+              ),
+              itemBuilder: (context, index) {
+                final isCurrent = index == activeIndex;
+                
+                return Container(
+                  height: 60,
+                  alignment: Alignment.center,
+                  child: AnimatedDefaultTextStyle(
+                    duration: const Duration(milliseconds: 300),
+                    style: GoogleFonts.rajdhani(
+                      color: isCurrent ? const Color(0xFF00C6FF) : Colors.white54,
+                      fontSize: isCurrent ? 26 : 18,
+                      fontWeight: isCurrent ? FontWeight.bold : FontWeight.w500,
+                      shadows: [
+                        const Shadow(color: Colors.black, blurRadius: 4, offset: Offset(1, 1)),
+                        const Shadow(color: Colors.black, blurRadius: 12, offset: Offset(-1, -1)),
+                        const Shadow(color: Colors.black, blurRadius: 20, offset: Offset(0, 0)),
+                      ],
+                    ),
+                    child: Text(
+                      lyrics[index].text,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                );
+              },
+            ),
+          )
+        else
+          const Center(child: _AvisoLetrasNoDisponibles()),
+
+        // Controles sutiles superpuestos
+        Positioned(
+          bottom: 30,
+          left: 0,
+          right: 0,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              // Anterior (borde izquierdo)
+              Padding(
+                padding: const EdgeInsets.only(left: 12),
+                child: GestureDetector(
+                  onTap: () => provider.previousTrack(),
+                  child: Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Colors.black.withOpacity(0.3),
+                      border: Border.all(color: Colors.white.withOpacity(0.1)),
+                    ),
+                    child: Icon(
+                      Icons.skip_previous_rounded,
+                      color: Colors.white.withOpacity(0.5),
+                      size: 24,
+                    ),
+                  ),
+                ),
+              ),
+              // Play/Pause (centro)
+              GestureDetector(
+                onTap: () => provider.togglePlayPause(),
+                child: Container(
+                  width: 52,
+                  height: 52,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Colors.black.withOpacity(0.3),
+                    border: Border.all(color: const Color(0xFF00C6FF).withOpacity(0.2)),
+                  ),
+                  child: Icon(
+                    provider.isPlayingMusic ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                    color: Colors.white.withOpacity(0.6),
+                    size: 30,
+                  ),
+                ),
+              ),
+              // Siguiente (borde derecho)
+              Padding(
+                padding: const EdgeInsets.only(right: 12),
+                child: GestureDetector(
+                  onTap: () => provider.nextTrack(),
+                  child: Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Colors.black.withOpacity(0.3),
+                      border: Border.all(color: Colors.white.withOpacity(0.1)),
+                    ),
+                    child: Icon(
+                      Icons.skip_next_rounded,
+                      color: Colors.white.withOpacity(0.5),
+                      size: 24,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// Widget auxiliar para mostrar y ocultar el aviso 5 segundos después de haberse montado
+class _AvisoLetrasNoDisponibles extends StatefulWidget {
+  const _AvisoLetrasNoDisponibles();
+
+  @override
+  State<_AvisoLetrasNoDisponibles> createState() => _AvisoLetrasNoDisponiblesState();
+}
+
+class _AvisoLetrasNoDisponiblesState extends State<_AvisoLetrasNoDisponibles> {
+  bool _isVisible = true;
+
+  @override
+  void initState() {
+    super.initState();
+    Future.delayed(const Duration(seconds: 5), () {
+      if (mounted) {
+        setState(() => _isVisible = false);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedOpacity(
+      duration: const Duration(milliseconds: 800),
+      opacity: _isVisible ? 1.0 : 0.0,
+      child: Text(
+        'Letras no disponibles',
+        style: GoogleFonts.rajdhani(
+          color: Colors.white,
+          fontSize: 20,
+          shadows: [
+            const Shadow(color: Colors.black, blurRadius: 4, offset: Offset(2, 2)),
+            const Shadow(color: Colors.black, blurRadius: 10, offset: Offset(-1, -1)),
+          ],
+        ),
+      ),
     );
   }
 }

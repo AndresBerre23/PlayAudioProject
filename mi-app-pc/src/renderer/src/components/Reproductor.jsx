@@ -68,7 +68,8 @@ function Reproductor({ url, playing, volume, queue, onVideoIdChange, playbackSet
               currentTime,
               duration,
               title: videoData.title || '',
-              thumbnail: thumb
+              thumbnail: thumb,
+              isPlaying: true
             })
           }
         } catch (_e) {
@@ -116,8 +117,44 @@ function Reproductor({ url, playing, volume, queue, onVideoIdChange, playbackSet
                   window.electron.sendMusicEnded()
                 }
               }
-              if (event.data === 1) iniciarPollingProgreso()
-              if (event.data === 2) detenerPollingProgreso()
+              if (event.data === 1) {
+                iniciarPollingProgreso()
+                // Detectar video no reproducible (duracion 0 despues de 5s)
+                setTimeout(() => {
+                  const player = playerRef.current
+                  if (player && player.getDuration && player.getDuration() <= 0) {
+                    if (window.electron && window.electron.sendMusicError) {
+                      window.electron.sendMusicError(videoId)
+                    }
+                  }
+                }, 5000)
+              }
+              if (event.data === 2) {
+                // Enviar estado pausado al movil antes de detener polling
+                const player = playerRef.current
+                if (player && player.getCurrentTime && player.getDuration && window.electron && window.electron.sendMusicProgress) {
+                  const videoData = player.getVideoData ? player.getVideoData() : {}
+                  const thumb = videoId ? `https://img.youtube.com/vi/${videoId}/hqdefault.jpg` : ''
+                  window.electron.sendMusicProgress({
+                    currentTime: player.getCurrentTime(),
+                    duration: player.getDuration(),
+                    title: videoData.title || '',
+                    thumbnail: thumb,
+                    isPlaying: false
+                  })
+                }
+                detenerPollingProgreso()
+              }
+            },
+            // Detectar videos con embed restringido (101/150) o eliminados (100)
+            'onError': (event) => {
+              const errorCode = event.data
+              if (errorCode === 100 || errorCode === 101 || errorCode === 150) {
+                detenerPollingProgreso()
+                if (window.electron && window.electron.sendMusicError) {
+                  window.electron.sendMusicError(videoId)
+                }
+              }
             }
           }
         })
@@ -162,6 +199,32 @@ function Reproductor({ url, playing, volume, queue, onVideoIdChange, playbackSet
       return cleanup
     }
   }, [])
+
+  // Responder a solicitudes de estado actual desde el movil
+  useEffect(() => {
+    if (window.electron && window.electron.onRequestProgress) {
+      const cleanup = window.electron.onRequestProgress(() => {
+        const player = playerRef.current
+        if (player && player.getCurrentTime && player.getDuration && window.electron.sendMusicProgress) {
+          try {
+            const currentTime = player.getCurrentTime()
+            const duration = player.getDuration()
+            const videoData = player.getVideoData ? player.getVideoData() : {}
+            const thumb = videoId ? `https://img.youtube.com/vi/${videoId}/hqdefault.jpg` : ''
+            const playerState = player.getPlayerState ? player.getPlayerState() : -1
+            window.electron.sendMusicProgress({
+              currentTime,
+              duration,
+              title: videoData.title || '',
+              thumbnail: thumb,
+              isPlaying: playerState === 1
+            })
+          } catch (_) {}
+        }
+      })
+      return cleanup
+    }
+  }, [videoId])
 
   // Titulo actual de la cola
   const cancionActual = queue && queue.length > 0

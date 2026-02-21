@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld('electron', {
   sendMusicProgress: (data) => ipcRenderer.send('MUSIC_PROGRESS', data),
   // Enviar evento de fin de cancion
   sendMusicEnded: () => ipcRenderer.send('MUSIC_ENDED'),
+  // Enviar error de reproduccion (video restringido)
+  sendMusicError: (videoId) => ipcRenderer.send('MUSIC_ERROR', videoId),
   // Dispositivos de confianza
   getTrustedDevices: () => ipcRenderer.invoke('GET_TRUSTED_DEVICES'),
   removeTrustedDevice: (name) => ipcRenderer.invoke('REMOVE_TRUSTED_DEVICE', name),
@@ -71,6 +73,11 @@ contextBridge.exposeInMainWorld('electron', {
     const listener = (_, status) => callback(status)
     ipcRenderer.on('APP_STATUS', listener)
     return () => ipcRenderer.removeListener('APP_STATUS', listener)
+  },
+  onRequestProgress: (callback) => {
+    const listener = () => callback()
+    ipcRenderer.on('REQUEST_PROGRESS', listener)
+    return () => ipcRenderer.removeListener('REQUEST_PROGRESS', listener)
   },
 })
 

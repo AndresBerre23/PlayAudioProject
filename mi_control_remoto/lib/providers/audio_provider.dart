@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:io';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
@@ -8,6 +8,10 @@ import '../models/track_info.dart';
 import '../services/discovery_service.dart';
 import '../services/socket_service.dart';
 import '../services/youtube_service.dart';
+import '../services/lyrics_service.dart';
+import '../main.dart';
+import '../screens/home_screen.dart';
+import '../screens/music_screen.dart';
 
 // Modelo simple para Playlists en UI
 class Playlist {
@@ -58,6 +62,11 @@ class AudioProvider with ChangeNotifier {
   List<TrackInfo> _suggestedTracks = [];
   bool _fetchingSugeridas = false;
 
+  // Letras Sincronizadas
+  List<LrcLine>? _currentLyrics;
+  bool _isLoadingLyrics = false;
+  String _lastLyricsKey = ''; // Para no buscar repetidas veces la misma cancion
+
   // Valoracion del video actual
   String _valoracionActual = 'none';
   double get volume => _volume;
@@ -85,22 +94,42 @@ class AudioProvider with ChangeNotifier {
   bool get autoplaySugeridas => _autoplaySugeridas;
   List<TrackInfo> get suggestedTracks => _suggestedTracks;
   bool get fetchingSugeridas => _fetchingSugeridas;
+  List<LrcLine>? get currentLyrics => _currentLyrics;
+  bool get isLoadingLyrics => _isLoadingLyrics;
   String get valoracionActual => _valoracionActual;
   YouTubeService get youtubeService => _youtubeService;
 
   AudioProvider() {
     _socketService.onDataCallback = _onDataReceived;
     _socketService.onConnectionChange = (connected) {
-      if (!connected && _status == ConnectionStatus.connected) {
+      if (connected && _status != ConnectionStatus.connected) {
+        // Reconexion exitosa: re-emparejarse y pedir estado
+        _status = ConnectionStatus.connecting;
+        notifyListeners();
+        _socketService.requestPairing(_ultimoNombreDispositivo);
+        Future.delayed(const Duration(milliseconds: 500), () {
+          if (_socketService.isConnected) {
+            _socketService.getQueue();
+            _socketService.requestCurrentState();
+            _syncSettings();
+            _syncSuggestions();
+          }
+        });
+      } else if (!connected && _status == ConnectionStatus.connected) {
         _status = ConnectionStatus.disconnected;
         notifyListeners();
+        
+        // Volver a HomeScreen
+        navigatorKey.currentState?.pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const HomeScreen()),
+          (Route<dynamic> route) => false,
+        );
       }
     };
-    // Cargar última IP pero no conectar automáticamente si queremos usar autodescubrimiento
-    // Cargar última IP pero no conectar automáticamente si queremos usar autodescubrimiento
     _init(); 
   }
 
+  String _ultimoNombreDispositivo = 'Movil Flutter';
   Future<void> _init() async {
     // Iniciar ambas tareas en paralelo (no awaitamos tryRestoreSession para no bloquear checkAutoConnect)
     tryRestoreSession();
@@ -186,12 +215,13 @@ class AudioProvider with ChangeNotifier {
       notifyListeners();
 
       // Enviar nombre del dispositivo
-      String deviceName = 'Móvil Flutter';
+      String deviceName = 'Movil Flutter';
       try {
         deviceName = Platform.localHostname;
       } catch (e) {
         // Fallback si falla obtener hostname
       }
+      _ultimoNombreDispositivo = deviceName;
       
       _socketService.requestPairing(deviceName);
       saveSettings(ip); // Guardar IP para futuro uso rápido
@@ -220,6 +250,11 @@ class AudioProvider with ChangeNotifier {
     } else if (data['type'] == 'PAIR_ACCEPTED') {
       _status = ConnectionStatus.connected;
       notifyListeners();
+      
+      // Ir directo a la pantalla de música
+      navigatorKey.currentState?.pushReplacement(
+        MaterialPageRoute(builder: (_) => const MusicScreen()),
+      );
     } else if (data['type'] == 'PAIR_REJECTED') {
       _status = ConnectionStatus.rejected;
       notifyListeners();
@@ -229,17 +264,62 @@ class AudioProvider with ChangeNotifier {
         notifyListeners();
       });
     } else if (data['type'] == 'MUSIC_PROGRESS') {
-      // Progreso del reproductor de la PC
       _currentTime = (data['currentTime'] as num?)?.toDouble() ?? 0;
       _totalDuration = (data['duration'] as num?)?.toDouble() ?? 0;
-      // Solo actualizar titulo/thumbnail si no hay track con datos propios
-      if (_currentTrack == null) {
-        if (data['title'] != null) _currentVideoTitle = data['title'];
-        if (data['thumbnail'] != null) _currentVideoThumbnail = data['thumbnail'];
+      
+      final String pcTitle = data['title'] ?? '';
+      final String pcAuthor = data['author'] ?? '';
+      final String pcThumbnail = data['thumbnail'] ?? '';
+      
+      // El PC NO manda videoId: lo extraemos siempre del thumbnail (formato: https://img.youtube.com/vi/VIDEOID/hqdefault.jpg)
+      String pcVideoId = data['videoId'] ?? '';
+      if (pcVideoId.isEmpty && pcThumbnail.isNotEmpty) {
+        pcVideoId = RegExp(r'vi/([^/]+)/').firstMatch(pcThumbnail)?.group(1) ?? '';
       }
+
+      // Determinar si algo cambió relevante
+      final bool titleChanged = pcTitle.isNotEmpty && _currentVideoTitle != pcTitle;
+      final bool thumbnailChanged = pcThumbnail.isNotEmpty && _currentVideoThumbnail != pcThumbnail;
+      final bool trackMissing = _currentTrack == null && pcTitle.isNotEmpty;
+
+      if (titleChanged || thumbnailChanged || trackMissing) {
+        if (pcTitle.isNotEmpty) _currentVideoTitle = pcTitle;
+        if (pcThumbnail.isNotEmpty) _currentVideoThumbnail = pcThumbnail;
+        
+        // Construir el Clon del Track del PC
+        _currentTrack = TrackInfo(
+          videoId: pcVideoId,
+          title: _currentVideoTitle,
+          author: pcAuthor.isNotEmpty ? pcAuthor : (_currentTrack?.author ?? ''),
+          thumbnailUrl: _currentVideoThumbnail,
+          url: pcVideoId.isNotEmpty ? 'https://www.youtube.com/watch?v=$pcVideoId' : '',
+        );
+
+        if (titleChanged || trackMissing) {
+          _fetchLyricsIfNeeded(_currentVideoTitle, pcAuthor);
+        }
+      }
+
+      // Usar el estado isPlaying que envia el PC
+      if (data['isPlaying'] != null) {
+        _isPlayingMusic = data['isPlaying'] as bool;
+      }
+      
       notifyListeners();
     } else if (data['type'] == 'MUSIC_ENDED') {
       _onTrackEnded();
+    } else if (data['type'] == 'MUSIC_ERROR') {
+      // Video no reproducible: remover de cola y saltar
+      final errorVideoId = data['videoId'] as String?;
+      if (errorVideoId != null && errorVideoId.isNotEmpty) {
+        _queue.removeWhere((t) => t.url.contains(errorVideoId));
+        // Ajustar indice si es necesario
+        if (_currentIndex >= _queue.length) {
+          _currentIndex = _queue.isEmpty ? -1 : _queue.length - 1;
+        }
+        _syncQueue();
+      }
+      notifyListeners();
     } else if (data['type'] == 'RESTORE_QUEUE') {
       // Restaurar cola desde el PC
       if (data['queue'] != null) {
@@ -260,7 +340,7 @@ class AudioProvider with ChangeNotifier {
         notifyListeners();
       }
     } else if (data['type'] == 'FORCE_DISCONNECT') {
-      // El PC nos desconectó
+      // El PC nos desconecto intencionalmente
       _socketService.disconnect();
       _status = ConnectionStatus.disconnected;
       _queue.clear();
@@ -268,21 +348,53 @@ class AudioProvider with ChangeNotifier {
       _currentTrack = null;
       _isPlayingMusic = false;
       notifyListeners();
+
+      navigatorKey.currentState?.pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const HomeScreen()),
+        (Route<dynamic> route) => false,
+      );
+    }
+  }
+
+  // Solicitar estado actual al PC (llamar al abrir PlayerScreen)
+  void solicitarEstadoActual() {
+    if (isConnected) {
+      _socketService.requestCurrentState();
+      _socketService.getQueue();
+    }
+  }
+
+  // --- Utilidad de Auto-reconexión ---
+  void _executeWhenConnected(void Function() action) async {
+    if (isConnected) {
+      action();
+      return;
+    }
+    if (_ip.isNotEmpty) {
+      debugPrint('Auto-reconectando pacíficamente a $_ip para ejecutar acción...');
+      try {
+        await connect(_ip);
+        // Esperamos brevemente para recibir PAIR_ACCEPTED
+        await Future.delayed(const Duration(milliseconds: 800));
+        if (isConnected) {
+          action();
+        }
+      } catch (e) {
+        debugPrint('Fallo al auto-reconectar: $e');
+      }
     }
   }
 
   void setVolume(double value) {
-    if (!isConnected) return;
     _volume = value;
     notifyListeners();
-    _socketService.setVolume(value.toInt());
+    _executeWhenConnected(() => _socketService.setVolume(value.toInt()));
   }
 
   void toggleMute() {
-    if (!isConnected) return;
     _isMuted = !_isMuted;
     notifyListeners();
-    _socketService.toggleMute();
+    _executeWhenConnected(() => _socketService.toggleMute());
   }
 
   // --- Música Remota ---
@@ -416,7 +528,7 @@ class AudioProvider with ChangeNotifier {
 
   // Reproducir un track especifico
   void playTrack(TrackInfo track, {bool addToQueueIfPlaying = false}) {
-    if (!isConnected) return;
+    // Toleramos si no está conectado, actualizamos estado local primero.
     if (addToQueueIfPlaying && _isPlayingMusic) {
       _queue.add(track);
       _syncQueue(); // Sincronizar
@@ -439,7 +551,9 @@ class AudioProvider with ChangeNotifier {
     _isPlayingMusic = true;
     _syncQueue(); // Sincronizar cambios en cola (si se agregó)
     notifyListeners();
-    _socketService.playMusic(track.url);
+    _executeWhenConnected(() => _socketService.playMusic(track.url));
+    // Buscar letras para este track
+    _fetchLyricsIfNeeded(track.title, track.author);
     // Buscar sugeridas basadas en el track actual
     _buscarSugeridas(track);
     // Consultar valoracion del video
@@ -448,21 +562,35 @@ class AudioProvider with ChangeNotifier {
     _ensureQueueBuffer();
   }
 
+  // --- Interno: Letras ---
+  Future<void> _fetchLyricsIfNeeded(String title, String author) async {
+    final key = '$title-$author';
+    if (_lastLyricsKey == key) return; // Ya buscamos para esta cancion
+    _lastLyricsKey = key;
+    
+    _isLoadingLyrics = true;
+    _currentLyrics = null;
+    notifyListeners();
+    
+    final durationToUse = _totalDuration > 0 ? _totalDuration.toInt() : (_currentTrack?.duration?.inSeconds ?? 0);
+    _currentLyrics = await LyricsService.fetchLyrics(title, author, durationSecs: durationToUse);
+    _isLoadingLyrics = false;
+    notifyListeners();
+  }
+
   // Mantener compatibilidad con llamadas existentes
   void playMusic(String videoUrl) {
-    if (!isConnected) return;
     _isPlayingMusic = true;
     _currentTime = 0;
     _totalDuration = 0;
     notifyListeners();
-    _socketService.playMusic(videoUrl);
+    _executeWhenConnected(() => _socketService.playMusic(videoUrl));
   }
 
   void pauseMusic() {
-    if (!isConnected) return;
     _isPlayingMusic = false;
     notifyListeners();
-    _socketService.pauseMusic();
+    _executeWhenConnected(() => _socketService.pauseMusic());
   }
 
   // Alternar play/pause
@@ -524,10 +652,9 @@ class AudioProvider with ChangeNotifier {
 
   // Buscar posicion en la cancion
   void seekTo(double seconds) {
-    if (!isConnected) return;
     _currentTime = seconds;
     notifyListeners();
-    _socketService.seekTo(seconds);
+    _executeWhenConnected(() => _socketService.seekTo(seconds));
   }
 
   // Cambiar modo de repeticion
@@ -781,26 +908,28 @@ class AudioProvider with ChangeNotifier {
 
   // Sincronizar ajustes con PC
   void _syncSettings() {
-    if (!isConnected) return;
-    _socketService.syncSettings(
-      _repeatMode.toString().split('.').last, // 'off', 'list', 'single'
-      _autoplaySugeridas
-    );
+    _executeWhenConnected(() {
+      _socketService.syncSettings(
+        _repeatMode.toString().split('.').last, // 'off', 'list', 'single'
+        _autoplaySugeridas
+      );
+    });
   }
 
   // Sincronizar lista de sugerencias con PC
   void _syncSuggestions() {
-    if (!isConnected) return;
-    final List<Map<String, dynamic>> suggestionsData = _suggestedTracks.map((t) => {
-      'videoId': t.videoId,
-      'title': t.title,
-      'author': t.author,
-      'thumbnailUrl': t.thumbnailUrl,
-      'duration': t.duration,
-      'url': t.url
-    }).toList();
-    
-    _socketService.syncSuggestions(suggestionsData);
+    _executeWhenConnected(() {
+      final List<Map<String, dynamic>> suggestionsData = _suggestedTracks.map((t) => {
+        'videoId': t.videoId,
+        'title': t.title,
+        'author': t.author,
+        'thumbnailUrl': t.thumbnailUrl,
+        'duration': t.duration,
+        'url': t.url
+      }).toList();
+      
+      _socketService.syncSuggestions(suggestionsData);
+    });
   }
 
   // Asegurar que haya suficientes sugerencias disponibles (buffer de sugerencias)
@@ -823,19 +952,19 @@ class AudioProvider with ChangeNotifier {
 
   // Sincronizar cola con PC
   void _syncQueue() {
-    if (!isConnected) return;
-    
-    // Convertir TrackInfo a Map
-    final queueData = _queue.map((t) => {
-      'videoId': t.videoId,
-      'title': t.title,
-      'author': t.author,
-      'thumbnailUrl': t.thumbnailUrl,
-      'url': t.url,
-      'duration': t.duration,
-    }).toList();
-    
-    _socketService.syncQueue(queueData);
+    _executeWhenConnected(() {
+      // Convertir TrackInfo a Map
+      final queueData = _queue.map((t) => {
+        'videoId': t.videoId,
+        'title': t.title,
+        'author': t.author,
+        'thumbnailUrl': t.thumbnailUrl,
+        'url': t.url,
+        'duration': t.duration,
+      }).toList();
+      
+      _socketService.syncQueue(queueData);
+    });
   }
 
   // Guardar IP en preferencias

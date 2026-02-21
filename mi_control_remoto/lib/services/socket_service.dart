@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 class SocketService {
@@ -9,19 +10,36 @@ class SocketService {
   Function(bool)? onConnectionChange;
   bool _isConnected = false;
 
+  // Datos para reconexion automatica
+  String? _lastIp;
+  int? _lastPort;
+  Timer? _reconnectTimer;
+  bool _intentionalDisconnect = false;
+
   bool get isConnected => _isConnected;
 
   Future<void> connect(String ip, int port) async {
-    // Si ya hay conexión activa, desconectar primero
-    disconnect();
+    // Cancelar cualquier intento de reconexion previo
+    _reconnectTimer?.cancel();
+    _intentionalDisconnect = false;
+
+    // Si ya hay conexion activa, desconectar sin activar reconexion
+    if (_channel != null) {
+      _subscription?.cancel();
+      _channel?.sink.close();
+      _subscription = null;
+      _channel = null;
+    }
+
+    // Guardar datos para reconexion
+    _lastIp = ip;
+    _lastPort = port;
 
     try {
       final uri = Uri.parse('ws://$ip:$port');
-      print('Intentando conectar a $uri');
+      debugPrint('Conectando a $uri');
       
       _channel = WebSocketChannel.connect(uri);
-      
-      // Esperar a que el stream esté listo
       await _channel!.ready; 
       
       _isConnected = true;
@@ -34,27 +52,70 @@ class SocketService {
               final decoded = jsonDecode(data);
               onDataCallback!(decoded);
             } catch (e) {
-              print('Error decodificando JSON: $e');
+              debugPrint('Error decodificando JSON: $e');
             }
           }
         },
         onError: (error) {
-          print('Error en WebSocket: $error');
-          disconnect();
+          debugPrint('Error en WebSocket: $error');
+          _handleConnectionLost();
         },
         onDone: () {
-          print('WebSocket cerrado por el servidor');
-          disconnect();
+          debugPrint('WebSocket cerrado');
+          _handleConnectionLost();
         },
       );
     } catch (e) {
-      print('Error conectando al socket: $e');
-      disconnect();
-      rethrow; // Re-lanzar para que el provider lo maneje
+      debugPrint('Error conectando al socket: $e');
+      _handleConnectionLost();
+      rethrow;
     }
   }
 
+  // Manejar perdida de conexion e iniciar reconexion automatica
+  void _handleConnectionLost() {
+    _subscription?.cancel();
+    _channel = null;
+    _subscription = null;
+
+    final estabaConectado = _isConnected;
+    _isConnected = false;
+
+    if (estabaConectado && onConnectionChange != null) {
+      onConnectionChange!(false);
+    }
+
+    // Reconectar automaticamente si no fue desconexion intencional
+    if (!_intentionalDisconnect && _lastIp != null && _lastPort != null) {
+      _iniciarReconexion();
+    }
+  }
+
+  // Reintentar conexion cada 3 segundos
+  void _iniciarReconexion() {
+    _reconnectTimer?.cancel();
+    _reconnectTimer = Timer.periodic(const Duration(seconds: 3), (timer) async {
+      if (_isConnected || _intentionalDisconnect) {
+        timer.cancel();
+        return;
+      }
+      debugPrint('Reintentando conexion a $_lastIp:$_lastPort...');
+      try {
+        await connect(_lastIp!, _lastPort!);
+        if (_isConnected) {
+          timer.cancel();
+          debugPrint('Reconexion exitosa');
+        }
+      } catch (_) {
+        // Se reintentara en el siguiente ciclo
+      }
+    });
+  }
+
+  // Desconexion intencional (solo desde boton de PC)
   void disconnect() {
+    _intentionalDisconnect = true;
+    _reconnectTimer?.cancel();
     _subscription?.cancel();
     _channel?.sink.close();
     _subscription = null;
@@ -70,12 +131,15 @@ class SocketService {
       try {
         _channel!.sink.add(jsonEncode(data));
       } catch (e) {
-        print('Error enviando mensaje: $e');
+        debugPrint('Error enviando mensaje: $e');
       }
     }
   }
 
-  // --- Métodos de Protocolo ---
+  // Solicitar estado actual de reproduccion al PC
+  void requestCurrentState() {
+    _send({'type': 'GET_CURRENT_STATE'});
+  }
 
   void requestPairing(String deviceName) {
     _send({
@@ -117,14 +181,13 @@ class SocketService {
     });
   }
 
-  // Buscar posicion en la cancion
   void seekTo(double seconds) {
     _send({
       'type': 'MUSIC_SEEK',
       'value': seconds,
     });
   }
-  // Sincronizar cola con PC
+
   void syncQueue(List<Map<String, dynamic>> queue) {
     _send({
       'type': 'SYNC_QUEUE',
@@ -132,14 +195,12 @@ class SocketService {
     });
   }
 
-  // Pedir cola actual al PC
   void getQueue() {
     _send({
       'type': 'GET_QUEUE',
     });
   }
 
-  // Sincronizar ajustes de reproduccion con PC
   void syncSettings(String repeatMode, bool autoplay) {
     _send({
       'type': 'SYNC_SETTINGS',
@@ -148,7 +209,6 @@ class SocketService {
     });
   }
 
-  // Sincronizar lista de sugerencias con PC
   void syncSuggestions(List<Map<String, dynamic>> suggestions) {
     _send({
       'type': 'SYNC_SUGGESTIONS',
@@ -156,7 +216,6 @@ class SocketService {
     });
   }
 
-  // Desconectar cliente manualmente
   void disconnectClient() {
     _send({
       'type': 'DISCONNECT_CLIENT',

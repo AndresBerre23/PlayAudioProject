@@ -13,6 +13,8 @@ class YouTubeService {
 
   YouTubeApi? _youtubeApi;
   GoogleSignInAccount? _currentUser;
+  // Bandera para evitar llamadas cuando la cuota esta excedida
+  DateTime? _quotaExcedidaHasta;
 
   GoogleSignInAccount? get currentUser => _currentUser;
 
@@ -155,11 +157,12 @@ class YouTubeService {
 
   // Dar like a un video
   Future<bool> darLike(String videoId) async {
-    if (_youtubeApi == null) return false;
+    if (_youtubeApi == null || _quotaExcedida) return false;
     try {
       await _youtubeApi!.videos.rate(videoId, 'like');
       return true;
     } catch (e) {
+      _manejarErrorQuota(e);
       debugPrint('Error dando like: $e');
       return false;
     }
@@ -167,11 +170,12 @@ class YouTubeService {
 
   // Dar dislike a un video
   Future<bool> darDislike(String videoId) async {
-    if (_youtubeApi == null) return false;
+    if (_youtubeApi == null || _quotaExcedida) return false;
     try {
       await _youtubeApi!.videos.rate(videoId, 'dislike');
       return true;
     } catch (e) {
+      _manejarErrorQuota(e);
       debugPrint('Error dando dislike: $e');
       return false;
     }
@@ -179,19 +183,38 @@ class YouTubeService {
 
   // Quitar valoracion de un video
   Future<bool> quitarValoracion(String videoId) async {
-    if (_youtubeApi == null) return false;
+    if (_youtubeApi == null || _quotaExcedida) return false;
     try {
       await _youtubeApi!.videos.rate(videoId, 'none');
       return true;
     } catch (e) {
+      _manejarErrorQuota(e);
       debugPrint('Error quitando valoracion: $e');
       return false;
     }
   }
 
+  // Verificar si la cuota esta excedida
+  bool get _quotaExcedida {
+    if (_quotaExcedidaHasta == null) return false;
+    if (DateTime.now().isAfter(_quotaExcedidaHasta!)) {
+      _quotaExcedidaHasta = null;
+      return false;
+    }
+    return true;
+  }
+
+  // Manejar error de cuota (bloquea por 1 hora)
+  void _manejarErrorQuota(dynamic e) {
+    if (e.toString().contains('403') || e.toString().contains('quota')) {
+      _quotaExcedidaHasta = DateTime.now().add(const Duration(hours: 1));
+      debugPrint('Cuota de YouTube API excedida, pausando llamadas por 1 hora');
+    }
+  }
+
   // Obtener valoracion actual del usuario para un video
   Future<String> obtenerValoracion(String videoId) async {
-    if (_youtubeApi == null) return 'none';
+    if (_youtubeApi == null || _quotaExcedida) return 'none';
     try {
       final response = await _youtubeApi!.videos.getRating([videoId]);
       if (response.items != null && response.items!.isNotEmpty) {
@@ -199,6 +222,7 @@ class YouTubeService {
       }
       return 'none';
     } catch (e) {
+      _manejarErrorQuota(e);
       debugPrint('Error obteniendo valoracion: $e');
       return 'none';
     }

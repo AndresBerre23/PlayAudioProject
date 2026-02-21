@@ -3,6 +3,8 @@ import 'package:provider/provider.dart';
 import 'providers/audio_provider.dart';
 import 'screens/home_screen.dart';
 
+final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+
 void main() => runApp(const MyApp());
 
 class MyApp extends StatelessWidget {
@@ -15,6 +17,7 @@ class MyApp extends StatelessWidget {
         ChangeNotifierProvider(create: (_) => AudioProvider()),
       ],
       child: MaterialApp(
+        navigatorKey: navigatorKey,
         title: 'PlayAudio',
         debugShowCheckedModeBanner: false,
         theme: ThemeData.dark().copyWith(

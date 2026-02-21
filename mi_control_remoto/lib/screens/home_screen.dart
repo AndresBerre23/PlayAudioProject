@@ -4,7 +4,6 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:mi_control_remoto/providers/audio_provider.dart';
 import 'dart:ui';
 import 'package:mi_control_remoto/services/discovery_service.dart';
-import 'music_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -157,7 +156,9 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
 
   Widget _buildContent(BuildContext context, AudioProvider provider) {
     if (provider.status == ConnectionStatus.connected) {
-      return _buildControlsPanel(context, provider);
+      return const Center(
+        child: CircularProgressIndicator(color: Color(0xFF00C6FF)),
+      );
     } else if (provider.status == ConnectionStatus.waitingForApproval) {
       return _buildWaitingApprovalPanel(context);
     } else if (provider.status == ConnectionStatus.rejected) {
@@ -436,183 +437,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     );
   }
 
-  Widget _buildControlsPanel(BuildContext context, AudioProvider provider) {
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        // Estado de Conexión (Más discreto, ya tenemos header)
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-          decoration: BoxDecoration(
-            color: const Color(0xFF00FF88).withOpacity(0.1),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: const Color(0xFF00FF88).withOpacity(0.2)),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.wifi, color: Color(0xFF00FF88), size: 12),
-              const SizedBox(width: 6),
-              Text(
-                "CONECTADO: ${provider.ip}",
-                style: const TextStyle(
-                  color: Color(0xFF00FF88),
-                  fontSize: 10,
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: 1,
-                ),
-              ),
-            ],
-          ),
-        ),
 
-        const Spacer(),
-
-        // Indicador de Volumen Circular
-        SizedBox(
-          width: 260, height: 260,
-          child: TweenAnimationBuilder<double>(
-            tween: Tween<double>(begin: 0, end: provider.volume / 100),
-            duration: const Duration(milliseconds: 300),
-            curve: Curves.easeOutCubic,
-            builder: (context, value, _) {
-              return Stack(
-                alignment: Alignment.center,
-                children: [
-                  SizedBox(
-                    width: 260, height: 260,
-                    child: CircularProgressIndicator(
-                      value: 1.0,
-                      strokeWidth: 15,
-                      color: Colors.white.withOpacity(0.03),
-                    ),
-                  ),
-                  SizedBox(
-                    width: 260, height: 260,
-                    child: CircularProgressIndicator(
-                      value: value,
-                      strokeWidth: 15,
-                      strokeCap: StrokeCap.round,
-                      color: const Color(0xFF00C6FF),
-                    ),
-                  ),
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        "${(value * 100).toInt()}%",
-                        style: const TextStyle(
-                          fontSize: 56,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.white,
-                          fontFamily: 'Orbitron',
-                        ),
-                      ),
-                      Text(
-                        provider.isMuted ? "MUTED" : "VOLUMEN PC",
-                        style: TextStyle(
-                          color: provider.isMuted ? Colors.redAccent : Colors.white24,
-                          fontSize: 12,
-                          letterSpacing: 2,
-                          fontWeight: FontWeight.w600
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              );
-            },
-          ),
-        ),
-
-        const SizedBox(height: 40),
-
-        // Botón DJ MODE Central y Prominente
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 40),
-          child: _ScaleButton(
-            onTap: () {
-               Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const MusicScreen()),
-                );
-            },
-            child: Container(
-              height: 60,
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [Color(0xFF00C6FF), Color(0xFF0072FF)],
-                ),
-                borderRadius: BorderRadius.circular(20),
-                boxShadow: [
-                  BoxShadow(
-                    color: const Color(0xFF00C6FF).withOpacity(0.4),
-                    blurRadius: 15,
-                    offset: const Offset(0, 5)
-                  )
-                ],
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: const [
-                  Icon(Icons.queue_music, color: Colors.white),
-                  SizedBox(width: 10),
-                  Text("BUSCAR MÚSICA ONLINE", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, letterSpacing: 1)),
-                ],
-              ),
-            ),
-          ),
-        ),
-
-        const Spacer(),
-
-        // Slider y Mute
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 20),
-          child: Row(
-            children: [
-               _ScaleButton(
-                onTap: provider.toggleMute,
-                child: Container(
-                  width: 50, height: 50,
-                  decoration: BoxDecoration(
-                    color: provider.isMuted ? Colors.redAccent.withOpacity(0.2) : Colors.white.withOpacity(0.05),
-                    shape: BoxShape.circle,
-                    border: Border.all(color: provider.isMuted ? Colors.redAccent : Colors.white12),
-                  ),
-                  child: Icon(
-                    provider.isMuted ? Icons.volume_off : Icons.volume_up,
-                    color: provider.isMuted ? Colors.redAccent : Colors.white,
-                    size: 20,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 15),
-              Expanded(
-                child: SliderTheme(
-                  data: SliderTheme.of(context).copyWith(
-                    activeTrackColor: const Color(0xFF00C6FF),
-                    inactiveTrackColor: Colors.white.withOpacity(0.1),
-                    thumbColor: Colors.white,
-                    overlayColor: const Color(0xFF00C6FF).withOpacity(0.2),
-                    trackHeight: 4,
-                    thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 10),
-                  ),
-                  child: Slider(
-                    value: provider.volume,
-                    min: 0,
-                    max: 100,
-                    onChanged: (value) => provider.setVolume(value),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 20),
-      ],
-    );
-  }
 }
 
 class _ScaleButton extends StatefulWidget {

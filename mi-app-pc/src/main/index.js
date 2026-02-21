@@ -363,6 +363,9 @@ wss.on('connection', async (ws) => {
          ws.send(JSON.stringify({ type: 'RESTORE_QUEUE', queue: currentQueue }))
       } else if (data.type === 'SYNC_SUGGESTIONS') {
          suggestedTracks = data.suggestions || []
+      } else if (data.type === 'GET_CURRENT_STATE') {
+         // El movil solicita el estado actual: pedirle al renderer que envie un MUSIC_PROGRESS inmediato
+         if (mainWindow) mainWindow.webContents.send('REQUEST_PROGRESS')
       } else if (data.type === 'DISCONNECT_CLIENT') {
          ws.close()
       }
@@ -480,6 +483,30 @@ ipcMain.on('MUSIC_ENDED', () => {
        }
     }
   }
+})
+
+// Video no reproducible: remover de cola y avanzar
+ipcMain.on('MUSIC_ERROR', (event, videoId) => {
+  // Remover video fallido de la cola del PC
+  currentQueue = currentQueue.filter(t => !t.url.includes(videoId))
+  
+  // Notificar al movil para que remueva el video
+  broadcast({ type: 'MUSIC_ERROR', videoId: videoId })
+  
+  // Avanzar a la siguiente cancion
+  if (currentQueue.length > 0) {
+    const cleanUrl = (url) => url ? url.replace(/#t=\d+$/, '') : ''
+    const currentClean = cleanUrl(currentTrackUrl)
+    let currentIndex = currentQueue.findIndex(t => cleanUrl(t.url) === currentClean)
+    
+    let nextIndex = currentIndex >= 0 ? currentIndex : 0
+    if (nextIndex < currentQueue.length) {
+      const nextTrack = currentQueue[nextIndex]
+      currentTrackUrl = nextTrack.url
+      if (mainWindow) mainWindow.webContents.send('MUSIC_PLAY', nextTrack.url)
+    }
+  }
+  sendAppStatus()
 })
 
 ipcMain.handle('GET_TRUSTED_DEVICES', () => trustedDevices)
