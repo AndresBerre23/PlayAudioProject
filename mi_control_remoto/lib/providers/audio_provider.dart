@@ -130,7 +130,7 @@ class AudioProvider with ChangeNotifier {
 
   AudioProvider() {
     _socketService.onDataCallback = _onDataReceived;
-    _socketService.onConnectionChange = (connected) {
+    _socketService.onConnectionChange = (connected, isIntentional) {
       if (connected && _status != ConnectionStatus.connected) {
         // Reconexion exitosa: re-emparejarse y pedir estado
         _status = ConnectionStatus.connecting;
@@ -145,14 +145,20 @@ class AudioProvider with ChangeNotifier {
           }
         });
       } else if (!connected && _status == ConnectionStatus.connected) {
-        _status = ConnectionStatus.disconnected;
-        notifyListeners();
-        
-        // Volver a HomeScreen
-        navigatorKey.currentState?.pushAndRemoveUntil(
-          MaterialPageRoute(builder: (_) => const HomeScreen()),
-          (Route<dynamic> route) => false,
-        );
+        if (isIntentional) {
+          _status = ConnectionStatus.disconnected;
+          notifyListeners();
+          
+          // Volver a HomeScreen solo si fue intencional
+          navigatorKey.currentState?.pushAndRemoveUntil(
+            MaterialPageRoute(builder: (_) => const HomeScreen()),
+            (Route<dynamic> route) => false,
+          );
+        } else {
+          // Desconexion involuntaria: pasar a connecting para mostrar que intenta reconectar
+          _status = ConnectionStatus.connecting;
+          notifyListeners();
+        }
       }
     };
     _init(); 
@@ -296,8 +302,9 @@ class AudioProvider with ChangeNotifier {
       Future.delayed(const Duration(milliseconds: 500), () {
         if (_status == ConnectionStatus.waitingForApproval || _status == ConnectionStatus.connected) {
            _socketService.getQueue();
-           _syncSettings(); // Enviar configuracion actual
-           _syncSuggestions(); // Enviar sugerencias actuales
+           _syncSettings();
+           _syncPlaybackSettingsToPC();
+           _syncSuggestions();
         }
       });
 
@@ -317,7 +324,8 @@ class AudioProvider with ChangeNotifier {
       _status = ConnectionStatus.connected;
       notifyListeners();
       
-      // Ir directo a la pantalla de música
+      // Ir directo a la pantalla de musica
+      _syncPlaybackSettingsToPC();
       navigatorKey.currentState?.pushReplacement(
         MaterialPageRoute(builder: (_) => const MusicScreen()),
       );

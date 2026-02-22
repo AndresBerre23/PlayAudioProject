@@ -7,7 +7,7 @@ class SocketService {
   WebSocketChannel? _channel;
   StreamSubscription? _subscription;
   Function(dynamic)? onDataCallback;
-  Function(bool)? onConnectionChange;
+  Function(bool connected, bool isIntentional)? onConnectionChange;
   bool _isConnected = false;
 
   // Datos para reconexion automatica
@@ -43,7 +43,7 @@ class SocketService {
       await _channel!.ready; 
       
       _isConnected = true;
-      if (onConnectionChange != null) onConnectionChange!(true);
+      if (onConnectionChange != null) onConnectionChange!(true, false);
 
       _subscription = _channel!.stream.listen(
         (data) {
@@ -82,7 +82,7 @@ class SocketService {
     _isConnected = false;
 
     if (estabaConectado && onConnectionChange != null) {
-      onConnectionChange!(false);
+      onConnectionChange!(false, false);
     }
 
     // Reconectar automaticamente si no fue desconexion intencional
@@ -122,7 +122,7 @@ class SocketService {
     _channel = null;
     if (_isConnected) {
       _isConnected = false;
-      if (onConnectionChange != null) onConnectionChange!(false);
+      if (onConnectionChange != null) onConnectionChange!(false, true);
     }
   }
 

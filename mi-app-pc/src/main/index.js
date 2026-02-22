@@ -378,6 +378,7 @@ wss.on('connection', async (ws) => {
           }
           // Enviar al renderer
           if (mainWindow) mainWindow.webContents.send('PLAYBACK_SETTINGS', playbackSettings)
+          sendAppStatus()
        } else if (data.type === 'GET_QUEUE') {
          ws.send(JSON.stringify({ type: 'RESTORE_QUEUE', queue: currentQueue }))
       } else if (data.type === 'SYNC_SUGGESTIONS') {
