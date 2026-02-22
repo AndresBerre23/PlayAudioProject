@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:youtube_explode_dart/youtube_explode_dart.dart' as yt hide Playlist; // Ocultamos Playlist de import para usar la de AudioProvider
+import 'package:youtube_explode_dart/youtube_explode_dart.dart' as yt hide Playlist;
 import '../providers/audio_provider.dart';
 import '../models/track_info.dart';
 import 'player_screen.dart';
@@ -18,13 +18,11 @@ class MusicScreen extends StatefulWidget {
 class _MusicScreenState extends State<MusicScreen> {
   final TextEditingController _searchController = TextEditingController();
   List<yt.Video> _searchResults = [];
-  // Estado de filtros
-  String _filterType = 'Video'; // 'Video' o 'Playlist'
+  String _filterType = 'Video';
   List<Playlist> _playlistResults = [];
   
   bool _isLoading = false;
   Timer? _debounce;
-  // Controla si el usuario ya paso la pantalla de decision
   bool _skipLogin = false;
 
   void _onSearchChanged(String query) {
@@ -45,7 +43,7 @@ class _MusicScreenState extends State<MusicScreen> {
        if (mounted) {
          setState(() {
            _searchResults = results;
-           _playlistResults = []; // Clear playlist results when searching for videos
+           _playlistResults = [];
            _isLoading = false;
          });
        }
@@ -54,7 +52,7 @@ class _MusicScreenState extends State<MusicScreen> {
        if (mounted) {
          setState(() {
            _playlistResults = results;
-           _searchResults = []; // Clear video results when searching for playlists
+           _searchResults = [];
            _isLoading = false;
          });
        }
@@ -65,7 +63,6 @@ class _MusicScreenState extends State<MusicScreen> {
   Widget build(BuildContext context) {
     final audioProvider = Provider.of<AudioProvider>(context);
 
-    // Si no ha iniciado sesion y no ha decidido saltar, mostrar pantalla de decision
     if (!audioProvider.isLoggedIn && !_skipLogin) {
       return _buildPantallaDecision(context, audioProvider);
     }
@@ -73,13 +70,11 @@ class _MusicScreenState extends State<MusicScreen> {
     return _buildPantallaBusqueda(context, audioProvider);
   }
 
-  // Pantalla de decision: Login o Continuar sin inicio
   Widget _buildPantallaDecision(BuildContext context, AudioProvider audioProvider) {
     return Scaffold(
       backgroundColor: const Color(0xFF0F0F1A),
       body: Stack(
         children: [
-          // Fondo gradiente
           const Positioned.fill(
             child: DecoratedBox(
               decoration: BoxDecoration(
@@ -94,7 +89,6 @@ class _MusicScreenState extends State<MusicScreen> {
           SafeArea(
             child: Column(
               children: [
-                // Boton volver
                 Align(
                   alignment: Alignment.topLeft,
                   child: IconButton(
@@ -103,7 +97,6 @@ class _MusicScreenState extends State<MusicScreen> {
                   ),
                 ),
                 const Spacer(),
-                // Icono grande de YouTube
                 Container(
                   width: 100, height: 100,
                   decoration: BoxDecoration(
@@ -144,7 +137,6 @@ class _MusicScreenState extends State<MusicScreen> {
                   ),
                 ),
                 const SizedBox(height: 50),
-                // Boton Iniciar Sesion
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 40),
                   child: SizedBox(
@@ -169,13 +161,11 @@ class _MusicScreenState extends State<MusicScreen> {
                       ),
                       onPressed: () async {
                         await audioProvider.signInWithGoogle();
-                        // Si se logueo, se reconstruira y mostrara la pantalla de busqueda
                       },
                     ),
                   ),
                 ),
                 const SizedBox(height: 16),
-                // Boton Continuar sin inicio
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 40),
                   child: SizedBox(
@@ -205,7 +195,6 @@ class _MusicScreenState extends State<MusicScreen> {
                   ),
                 ),
                 const Spacer(),
-                // Texto informativo
                 Padding(
                   padding: const EdgeInsets.only(bottom: 30),
                   child: Text(
@@ -224,22 +213,75 @@ class _MusicScreenState extends State<MusicScreen> {
     );
   }
 
-  // Pantalla principal de busqueda de musica
   Widget _buildPantallaBusqueda(BuildContext context, AudioProvider audioProvider) {
     return Scaffold(
       backgroundColor: const Color(0xFF0F0F1A),
       appBar: AppBar(
-        title: Text('Música Remota', style: GoogleFonts.orbitron(fontWeight: FontWeight.bold, fontSize: 18)),
+        title: Text(audioProvider.isLocalMode ? 'Este dispositivo' : 'Música Remota', style: GoogleFonts.orbitron(fontWeight: FontWeight.bold, fontSize: 18)),
         backgroundColor: Colors.transparent,
         elevation: 0,
         centerTitle: true,
+        leading: audioProvider.isConnected && !audioProvider.isLocalMode
+            ? IconButton(
+                icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white),
+                onPressed: () {
+                  showDialog(context: context, builder: (_) => AlertDialog(
+                    backgroundColor: const Color(0xFF1A1A2E),
+                    title: const Text('Cambiar dispositivo', style: TextStyle(color: Colors.white)),
+                    content: const Text('¿Qué quieres hacer?', style: TextStyle(color: Colors.white70)),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('Seguir conectado al PC'),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          audioProvider.disableLocalMode();
+                          Navigator.pop(context);
+                        },
+                        child: const Text('Volver al inicio', style: TextStyle(color: Colors.orange)),
+                      ),
+                    ],
+                  ));
+                },
+              )
+            : null,
         actions: [
-          // Boton Login/Perfil en la AppBar
+          if (audioProvider.isConnected)
+            IconButton(
+              icon: Icon(
+                audioProvider.isLocalMode ? Icons.computer : Icons.phone_android,
+                color: audioProvider.isLocalMode ? const Color(0xFF00C6FF) : Colors.white,
+              ),
+              tooltip: audioProvider.isLocalMode ? 'Conectar al PC' : 'Este dispositivo',
+              onPressed: () {
+                if (audioProvider.isLocalMode) {
+                  audioProvider.disableLocalMode();
+                } else {
+                  showDialog(context: context, builder: (_) => AlertDialog(
+                    backgroundColor: const Color(0xFF1A1A2E),
+                    title: const Text('Este dispositivo', style: TextStyle(color: Colors.white)),
+                    content: const Text('¿Reproducir localmente en el móvil?\n\nSe desconectará del PC.', style: TextStyle(color: Colors.white70)),
+                    actions: [
+                      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
+                      TextButton(
+                        onPressed: () {
+                          Navigator.pop(context);
+                          audioProvider.disableLocalMode();
+                          audioProvider.enableLocalMode();
+                        },
+                        child: const Text('Sí, reproducir aquí', style: TextStyle(color: Color(0xFF00C6FF))),
+                      ),
+                    ],
+                  ));
+                }
+              },
+            ),
           if (audioProvider.isLoggedIn)
             IconButton(
               icon: audioProvider.userAvatar.isNotEmpty
-                ? CircleAvatar(backgroundImage: NetworkImage(audioProvider.userAvatar), radius: 15)
-                : const CircleAvatar(radius: 15, child: Icon(Icons.person, size: 18)),
+                  ? CircleAvatar(backgroundImage: NetworkImage(audioProvider.userAvatar), radius: 15)
+                  : const CircleAvatar(radius: 15, child: Icon(Icons.person, size: 18)),
               onPressed: () {
                 showDialog(context: context, builder: (_) => AlertDialog(
                   backgroundColor: const Color(0xFF1A1A2E),
@@ -260,7 +302,7 @@ class _MusicScreenState extends State<MusicScreen> {
               icon: const Icon(Icons.person_outline, color: Colors.white54),
               onPressed: () {
                 setState(() {
-                  _skipLogin = false; // Volver a pantalla de decision
+                  _skipLogin = false;
                 });
               },
             ),
@@ -271,7 +313,6 @@ class _MusicScreenState extends State<MusicScreen> {
         children: [
           Column(
             children: [
-              // Buscador
               Padding(
                 padding: const EdgeInsets.all(16.0),
                 child: TextField(
@@ -294,8 +335,6 @@ class _MusicScreenState extends State<MusicScreen> {
                   ),
                 ),
               ),
-
-              // Filtros tipo contenido
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16.0),
                 child: Row(
@@ -307,8 +346,6 @@ class _MusicScreenState extends State<MusicScreen> {
                 ),
               ),
               const SizedBox(height: 10),
-
-              // Panel de volumen colapsable
               Container(
                 margin: const EdgeInsets.symmetric(horizontal: 16),
                 decoration: BoxDecoration(
@@ -329,7 +366,6 @@ class _MusicScreenState extends State<MusicScreen> {
                         const SizedBox(width: 10),
                         Text('Volumen', style: GoogleFonts.rajdhani(color: Colors.white, fontWeight: FontWeight.bold)),
                         const Spacer(),
-                        // Indicador compacto de valores
                         Text(
                           'PC ${audioProvider.volume.toInt()}% | YT ${audioProvider.musicVolume.toInt()}%',
                           style: const TextStyle(color: Colors.white38, fontSize: 11),
@@ -337,7 +373,6 @@ class _MusicScreenState extends State<MusicScreen> {
                       ],
                     ),
                     children: [
-                      // Volumen Sistema PC
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
@@ -352,7 +387,6 @@ class _MusicScreenState extends State<MusicScreen> {
                         onChanged: (val) => audioProvider.setVolume(val),
                       ),
                       const SizedBox(height: 4),
-                      // Volumen YouTube
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
@@ -370,10 +404,7 @@ class _MusicScreenState extends State<MusicScreen> {
                   ),
                 ),
               ),
-
               const SizedBox(height: 10),
-              
-              // Seccion Recomendados (Solo si search vacio y logueado)
               if (_searchController.text.isEmpty && audioProvider.isLoggedIn && audioProvider.recommendedVideos.isNotEmpty)
                  Expanded(
                    child: Column(
@@ -396,8 +427,6 @@ class _MusicScreenState extends State<MusicScreen> {
                      ],
                    ),
                  ),
-
-              // Lista de Resultados de Busqueda
               if (_searchController.text.isNotEmpty)
                 Expanded(
                   child: _isLoading
@@ -496,7 +525,7 @@ class _MusicScreenState extends State<MusicScreen> {
                       style: GoogleFonts.rajdhani(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
                     ),
                     const SizedBox(height: 2),
-                    Text(playlist.author, // Cantidad de videos
+                    Text(playlist.author,
                       style: const TextStyle(color: Color(0xFFFF6B9D), fontSize: 12),
                     ),
                   ],
@@ -521,7 +550,6 @@ class _MusicScreenState extends State<MusicScreen> {
     );
   }
 
-  // Widget para video resultado (sin cambios... pero necesitamos contexto)
   Widget _buildVideoResultado(yt.Video video, AudioProvider audioProvider) {
     final track = TrackInfo.desdeVideo(
       videoId: video.id.value,
@@ -538,7 +566,6 @@ class _MusicScreenState extends State<MusicScreen> {
     );
   }
 
-  // Tarjeta reutilizable con botones directos
   Widget _buildTarjetaMusica({
     required String thumbnail,
     required String title,
@@ -557,7 +584,6 @@ class _MusicScreenState extends State<MusicScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         child: Row(
           children: [
-            // Thumbnail
             ClipRRect(
               borderRadius: BorderRadius.circular(8),
               child: SizedBox(
@@ -576,7 +602,6 @@ class _MusicScreenState extends State<MusicScreen> {
               ),
             ),
             const SizedBox(width: 12),
-            // Info
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -594,7 +619,6 @@ class _MusicScreenState extends State<MusicScreen> {
               ),
             ),
             const SizedBox(width: 4),
-            // Boton reproducir ahora
             _buildBotonAccion(
               icono: Icons.play_circle_filled,
               color: const Color(0xFF00C6FF),
@@ -605,7 +629,6 @@ class _MusicScreenState extends State<MusicScreen> {
               },
             ),
             const SizedBox(width: 4),
-            // Boton agregar a cola
             _buildBotonAccion(
               icono: Icons.playlist_add,
               color: const Color(0xFFFF6B9D),
@@ -627,7 +650,6 @@ class _MusicScreenState extends State<MusicScreen> {
     );
   }
 
-  // Boton circular compact
   Widget _buildBotonAccion({
     required IconData icono,
     required Color color,

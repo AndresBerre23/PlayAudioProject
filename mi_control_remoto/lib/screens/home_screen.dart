@@ -278,13 +278,18 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
           ),
           const SizedBox(height: 15),
 
+          // Always show Este dispositivo option first
+          _buildLocalDeviceItem(provider),
+
+          const SizedBox(height: 10),
+
           Expanded(
             child: provider.foundDevices.isEmpty
                 ? Center(
                     child: provider.status == ConnectionStatus.searching
                         ? const EqualizerLoading(color: Colors.white24, width: 40, height: 25)
                         : Text(
-                            "No se encontraron dispositivos",
+                            "No se encontraron dispositivos PC",
                             style: TextStyle(color: Colors.white.withOpacity(0.3)),
                           ),
                   )
@@ -431,6 +436,67 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                 ),
               ),
               const Icon(Icons.arrow_forward_ios, color: Colors.white24, size: 16),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLocalDeviceItem(AudioProvider provider) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12.0),
+      child: _ScaleButton(
+        onTap: () => provider.enableLocalMode(),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              colors: [Color(0xFF00C6FF), Color(0xFF0072FF)],
+            ),
+            borderRadius: BorderRadius.circular(15),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF00C6FF).withOpacity(0.3),
+                blurRadius: 15,
+                offset: const Offset(0, 5),
+              )
+            ],
+          ),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.2),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(Icons.phone_android, color: Colors.white),
+              ),
+              const SizedBox(width: 15),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Este dispositivo',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 16,
+                      ),
+                    ),
+                    Text(
+                      'Reproducir localmente en el móvil',
+                      style: TextStyle(
+                        color: Colors.white.withOpacity(0.7),
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.play_arrow, color: Colors.white, size: 28),
             ],
           ),
         ),

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
+import 'package:youtube_player_flutter/youtube_player_flutter.dart';
 import '../models/track_info.dart';
 import '../services/discovery_service.dart';
 import '../services/socket_service.dart';
@@ -23,7 +24,7 @@ class Playlist {
   Playlist(this.id, this.title, this.author, this.thumbnailUrl);
 }
 
-enum ConnectionStatus { disconnected, searching, connecting, waitingForApproval, connected, rejected }
+enum ConnectionStatus { disconnected, searching, connecting, waitingForApproval, connected, rejected, localMode }
 enum RepeatMode { off, list, single }
 
 class AudioProvider with ChangeNotifier {
@@ -57,10 +58,21 @@ class AudioProvider with ChangeNotifier {
   String _currentVideoTitle = '';
   String _currentVideoThumbnail = '';
 
+  // Modo local (Este dispositivo)
+  bool _isLocalMode = false;
+  bool get isLocalMode => _isLocalMode;
+  YoutubePlayerController? _localPlayerController;
+  YoutubePlayerController? get localPlayerController => _localPlayerController;
+
   // Autoplay sugeridas
   bool _autoplaySugeridas = true;
   List<TrackInfo> _suggestedTracks = [];
   bool _fetchingSugeridas = false;
+
+  // Historial de reproducciones
+  Map<String, int> _historialReproducciones = {};
+  List<TrackInfo> _recientes = [];
+  List<Map<String, String>> _likedVideos = [];
 
   // Letras Sincronizadas
   List<LrcLine>? _currentLyrics;
@@ -114,6 +126,9 @@ class AudioProvider with ChangeNotifier {
   bool get autoplaySugeridas => _autoplaySugeridas;
   List<TrackInfo> get suggestedTracks => _suggestedTracks;
   bool get fetchingSugeridas => _fetchingSugeridas;
+  List<TrackInfo> get recientes => _recientes;
+  List<TrackInfo> get masEscuchadas => _getMasEscuchadas();
+  List<Map<String, String>> get likedVideos => _likedVideos;
   List<LrcLine>? get currentLyrics => _currentLyrics;
   bool get isLoadingLyrics => _isLoadingLyrics;
   String get valoracionActual => _valoracionActual;
@@ -168,6 +183,8 @@ class AudioProvider with ChangeNotifier {
   Future<void> _init() async {
     // Cargar settings primero
     await _cargarSettings();
+    // Cargar historial
+    await _cargarHistorial();
     // Iniciar ambas tareas en paralelo (no awaitamos tryRestoreSession para no bloquear checkAutoConnect)
     tryRestoreSession();
     _checkAutoConnect();
@@ -315,6 +332,102 @@ class AudioProvider with ChangeNotifier {
     }
   }
 
+  // Activar modo local (Este dispositivo)
+  void enableLocalMode() {
+    _isLocalMode = true;
+    _status = ConnectionStatus.connected;
+    _ip = 'local';
+    
+    // Inicializar el reproductor local
+    _initLocalPlayer();
+    
+    notifyListeners();
+    
+    // Ir directo a la pantalla de musica
+    navigatorKey.currentState?.pushReplacement(
+      MaterialPageRoute(builder: (_) => const MusicScreen()),
+    );
+  }
+
+  Timer? _localPlayerTimer;
+
+  void _initLocalPlayer() {
+    _localPlayerController = YoutubePlayerController(
+      initialVideoId: '',
+      flags: const YoutubePlayerFlags(
+        autoPlay: true,
+        mute: false,
+        enableCaption: false,
+        hideControls: true,
+        hideThumbnail: true,
+        forceHD: true,
+      ),
+    );
+    
+    // Polling timer para actualizar estado
+    _localPlayerTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      _updateLocalPlayerState();
+    });
+  }
+
+  void _updateLocalPlayerState() {
+    if (!_isLocalMode || _localPlayerController == null) return;
+    
+    final value = _localPlayerController!.value;
+    final state = value.playerState;
+    final position = value.position;
+    
+    _currentTime = position.inSeconds.toDouble();
+    _totalDuration = _currentTrack?.duration?.inSeconds.toDouble() ?? 
+        (value.isReady ? position.inSeconds.toDouble() + 60 : 180);
+    
+    if (state == PlayerState.ended) {
+      _onTrackEnded();
+    } else if (state == PlayerState.playing) {
+      _isPlayingMusic = true;
+    } else if (state == PlayerState.paused) {
+      _isPlayingMusic = false;
+    }
+    
+    notifyListeners();
+  }
+
+  void pauseLocalPlayer() {
+    _localPlayerController?.pause();
+    _isPlayingMusic = false;
+    notifyListeners();
+  }
+
+  void playLocalPlayer() {
+    _localPlayerController?.play();
+    _isPlayingMusic = true;
+    notifyListeners();
+  }
+
+  void seekLocalPlayer(double seconds) {
+    _localPlayerController?.seekTo(Duration(seconds: seconds.round()));
+    _currentTime = seconds;
+    notifyListeners();
+  }
+
+  // Desactivar modo local y volver a home
+  void disableLocalMode() {
+    _isLocalMode = false;
+    _status = ConnectionStatus.disconnected;
+    _queue.clear();
+    _currentIndex = -1;
+    _currentTrack = null;
+    _isPlayingMusic = false;
+    _currentTime = 0;
+    _totalDuration = 0;
+    notifyListeners();
+
+    navigatorKey.currentState?.pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const HomeScreen()),
+      (Route<dynamic> route) => false,
+    );
+  }
+
   void _onDataReceived(dynamic data) {
     if (data['type'] == 'STATE_CHANGED') {
       _volume = (data['volume'] as num).toDouble();
@@ -351,19 +464,12 @@ class AudioProvider with ChangeNotifier {
         pcVideoId = RegExp(r'vi/([^/]+)/').firstMatch(pcThumbnail)?.group(1) ?? '';
       }
 
-      // Solo actualizar si el videoId es el mismo o si no hay track actual
-      // Esto evita que datos incorrectos del PC sobrescriban el thumbnail correcto
-      final bool esMismoVideo = _currentTrack != null && 
-          _currentTrack!.videoId.isNotEmpty && 
-          _currentTrack!.videoId == pcVideoId;
-      final bool noHayTrack = _currentTrack == null || _currentTrack!.videoId.isEmpty;
-
-      if (esMismoVideo || noHayTrack) {
-        // Actualizar datos del PC
+      // Si Mix DJ está activo, siempre actualizar con los datos del PC
+      // Esto asegura que la UI se actualice cuando cambia la canción
+      if (_mixMode || _currentTrack == null || _currentTrack!.videoId.isEmpty) {
         if (pcTitle.isNotEmpty) _currentVideoTitle = pcTitle;
         if (pcThumbnail.isNotEmpty) _currentVideoThumbnail = pcThumbnail;
         
-        // Actualizar track
         _currentTrack = TrackInfo(
           videoId: pcVideoId,
           title: _currentVideoTitle,
@@ -371,6 +477,24 @@ class AudioProvider with ChangeNotifier {
           thumbnailUrl: _currentVideoThumbnail,
           url: pcVideoId.isNotEmpty ? 'https://www.youtube.com/watch?v=$pcVideoId' : '',
         );
+      } else {
+        // Comportamiento normal: solo actualizar si es el mismo video
+        final bool esMismoVideo = _currentTrack != null && 
+            _currentTrack!.videoId.isNotEmpty && 
+            _currentTrack!.videoId == pcVideoId;
+        
+        if (esMismoVideo) {
+          if (pcTitle.isNotEmpty) _currentVideoTitle = pcTitle;
+          if (pcThumbnail.isNotEmpty) _currentVideoThumbnail = pcThumbnail;
+          
+          _currentTrack = TrackInfo(
+            videoId: pcVideoId,
+            title: _currentVideoTitle,
+            author: pcAuthor.isNotEmpty ? pcAuthor : (_currentTrack?.author ?? ''),
+            thumbnailUrl: _currentVideoThumbnail,
+            url: pcVideoId.isNotEmpty ? 'https://www.youtube.com/watch?v=$pcVideoId' : '',
+          );
+        }
       }
 
       // Actualizar tiempo y duracion siempre
@@ -557,6 +681,7 @@ class AudioProvider with ChangeNotifier {
       _userAvatar = account.photoUrl ?? '';
       notifyListeners();
       await fetchRecommendations();
+      await _cargarLikedVideos();
     }
   }
 
@@ -583,7 +708,25 @@ class AudioProvider with ChangeNotifier {
   Future<List<Video>> searchVideos(String query) async {
     try {
       final searchList = await _yt.search.search(query);
-      return searchList.take(15).toList();
+      
+      final results = <Video>[];
+      for (final item in searchList.take(30)) {
+        if (item is Video) {
+          results.add(item);
+        }
+      }
+      
+      // Filtrar por videos que parecen ser música (título contiene palabras comunes de música)
+      final musicaKeywords = ['music', 'song', 'official', 'audio', 'lyrics', 'live', 'concert', 'playlist', 'álbum', 'album'];
+      final filtered = results.where((v) {
+        final titleLower = v.title.toLowerCase();
+        // Aceptar si tiene keywords de música O si la duración es menor a 20 minutos (no son videos largos)
+        final tieneKeywordMusica = musicaKeywords.any((k) => titleLower.contains(k));
+        final duracionMinutos = v.duration?.inMinutes ?? 0;
+        return tieneKeywordMusica || duracionMinutos < 20;
+      }).take(15).toList();
+      
+      return filtered;
     } catch (e) {
       print('Error buscando videos: $e');
       return [];
@@ -693,9 +836,20 @@ class AudioProvider with ChangeNotifier {
       _currentIndex = idx;
     }
     _isPlayingMusic = true;
+    
+    // Agregar al historial
+    _agregarAlHistorial(track);
+    
+    if (_isLocalMode) {
+      // Modo local: reproducir directamente
+      _localPlayerController?.load(track.videoId);
+    }
+    
     _syncQueue(); // Sincronizar cambios en cola (si se agregó)
     notifyListeners();
-    _executeWhenConnected(() => _socketService.playMusic(track.url));
+    if (!_isLocalMode) {
+      _executeWhenConnected(() => _socketService.playMusic(track.url));
+    }
     // Buscar letras para este track
     _fetchLyricsIfNeeded(track.title, track.author);
     // Buscar sugeridas basadas en el track actual
@@ -728,13 +882,21 @@ class AudioProvider with ChangeNotifier {
     _currentTime = 0;
     _totalDuration = 0;
     notifyListeners();
-    _executeWhenConnected(() => _socketService.playMusic(videoUrl));
+    if (_isLocalMode && _currentTrack != null) {
+      _localPlayerController?.load(_currentTrack!.videoId);
+    } else {
+      _executeWhenConnected(() => _socketService.playMusic(videoUrl));
+    }
   }
 
   void pauseMusic() {
     _isPlayingMusic = false;
     notifyListeners();
-    _executeWhenConnected(() => _socketService.pauseMusic());
+    if (_isLocalMode) {
+      pauseLocalPlayer();
+    } else {
+      _executeWhenConnected(() => _socketService.pauseMusic());
+    }
   }
 
   // Alternar play/pause
@@ -748,13 +910,18 @@ class AudioProvider with ChangeNotifier {
       if (_currentTrack != null && _currentTrack!.url.isNotEmpty) {
         _isPlayingMusic = true;
         notifyListeners();
-        // Incluir tiempo actual en la URL para reanudar desde donde estaba
-        String urlConTiempo = _currentTrack!.url;
-        if (_currentTime > 0) {
-          urlConTiempo = '${_currentTrack!.url}#t=${_currentTime.round()}';
+        
+        if (_isLocalMode) {
+          playLocalPlayer();
+        } else {
+          // Incluir tiempo actual en la URL para reanudar desde donde estaba
+          String urlConTiempo = _currentTrack!.url;
+          if (_currentTime > 0) {
+            urlConTiempo = '${_currentTrack!.url}#t=${_currentTime.round()}';
+          }
+          _socketService.playMusic(urlConTiempo);
         }
-        _socketService.playMusic(urlConTiempo);
-      } else if (isConnected) {
+      } else if (isConnected && !_isLocalMode) {
         // Si no hay track local pero hay conexion, pedir estado al PC
         _socketService.requestCurrentState();
       }
@@ -808,7 +975,11 @@ class AudioProvider with ChangeNotifier {
   void seekTo(double seconds) {
     _currentTime = seconds;
     notifyListeners();
-    _executeWhenConnected(() => _socketService.seekTo(seconds));
+    if (_isLocalMode) {
+      seekLocalPlayer(seconds);
+    } else {
+      _executeWhenConnected(() => _socketService.seekTo(seconds));
+    }
   }
 
   // Cambiar modo de repeticion
@@ -906,6 +1077,27 @@ class AudioProvider with ChangeNotifier {
 
   // Cuando termina una cancion
   void _onTrackEnded() {
+    // Si el modo Mix está activo, verificar si la cola tiene más canciones
+    if (_mixMode) {
+      // Verificar si hay siguiente canción en la cola local
+      final haySiguiente = _currentIndex < _queue.length - 1;
+      
+      // Si NO hay siguiente canción en la cola pero autoplaySugeridas está activo,
+      // agregar las sugeridas a la cola para continuar la reproducción
+      if (!haySiguiente && _autoplaySugeridas && _suggestedTracks.isNotEmpty) {
+        // Agregar sugeridas a la cola
+        for (final track in _suggestedTracks) {
+          _queue.add(track);
+        }
+        _currentIndex = 0;
+        notifyListeners();
+        _syncQueue();
+        // El PC continuará con la reproducción automáticamente
+      }
+      // Si hay siguiente canción o no hay sugeridas, el PC maneja la transición
+      return;
+    }
+    
     if (_repeatMode == RepeatMode.single && _currentTrack != null) {
       // Repetir: volver al inicio y reanudar
       _currentTime = 0;
@@ -932,6 +1124,108 @@ class AudioProvider with ChangeNotifier {
     _autoplaySugeridas = !_autoplaySugeridas;
     notifyListeners();
     _syncSettings();
+  }
+
+  // Obtener las canciones más escuchadas (top 10)
+  List<TrackInfo> _getMasEscuchadas() {
+    final sorted = _historialReproducciones.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    
+    return sorted.take(10).map((e) {
+      // Buscar en recientes o cola para obtener info completa
+      final enRecientes = _recientes.where((t) => t.videoId == e.key).firstOrNull;
+      final enCola = _queue.where((t) => t.videoId == e.key).firstOrNull;
+      final track = enRecientes ?? enCola;
+      if (track != null) return track;
+      // Si no se encuentra, crear con info básica
+      return TrackInfo(
+        videoId: e.key,
+        title: 'Unknown',
+        author: 'Unknown',
+        thumbnailUrl: '',
+        url: '',
+      );
+    }).where((t) => t.title != 'Unknown').toList();
+  }
+
+  // Agregar al historial de reproducciones
+  void _agregarAlHistorial(TrackInfo track) {
+    // Agregar a recientes (máximo 20)
+    _recientes.removeWhere((t) => t.videoId == track.videoId);
+    _recientes.insert(0, track);
+    if (_recientes.length > 20) {
+      _recientes.removeLast();
+    }
+    
+    // Incrementar conteo de reproducciones
+    _historialReproducciones[track.videoId] = 
+        (_historialReproducciones[track.videoId] ?? 0) + 1;
+    
+    _guardarHistorial();
+    notifyListeners();
+  }
+
+  // Guardar historial en SharedPreferences
+  Future<void> _guardarHistorial() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      
+      // Guardar recientes como lista de videoIds
+      final recientesIds = _recientes.map((t) => '${t.videoId}|${t.title}|${t.author}|${t.thumbnailUrl}').toList();
+      await prefs.setStringList('historial_recientes', recientesIds);
+      
+      // Guardar conteo de reproducciones
+      final entradas = _historialReproducciones.entries.map((e) => '${e.key}:${e.value}').toList();
+      await prefs.setStringList('historial_conteo', entradas);
+    } catch (e) {
+      debugPrint('Error guardando historial: $e');
+    }
+  }
+
+  // Cargar historial desde SharedPreferences
+  Future<void> _cargarHistorial() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      
+      // Cargar recientes
+      final recientesStrings = prefs.getStringList('historial_recientes') ?? [];
+      _recientes = recientesStrings.map((s) {
+        final parts = s.split('|');
+        if (parts.length >= 4) {
+          return TrackInfo(
+            videoId: parts[0],
+            title: parts[1],
+            author: parts[2],
+            thumbnailUrl: parts[3],
+            url: 'https://www.youtube.com/watch?v=${parts[0]}',
+          );
+        }
+        return null;
+      }).whereType<TrackInfo>().toList();
+      
+      // Cargar conteo
+      final conteoStrings = prefs.getStringList('historial_conteo') ?? [];
+      _historialReproducciones = {};
+      for (final s in conteoStrings) {
+        final parts = s.split(':');
+        if (parts.length == 2) {
+          _historialReproducciones[parts[0]] = int.tryParse(parts[1]) ?? 0;
+        }
+      }
+    } catch (e) {
+      debugPrint('Error cargando historial: $e');
+    }
+  }
+
+  // Cargar videos gustados desde YouTube
+  Future<void> _cargarLikedVideos() async {
+    if (!_isLoggedIn) return;
+    try {
+      _likedVideos = await _youtubeService.getLikedVideos();
+      notifyListeners();
+    } catch (e) {
+      debugPrint('Error cargando videos gustados: $e');
+    }
   }
 
   // Consultar valoracion del video actual
@@ -985,7 +1279,14 @@ class AudioProvider with ChangeNotifier {
     try {
       final nuevasSugeridas = <TrackInfo>[];
       
-      // Estrategia 1: Videos Relacionados
+      // Filtrar música del título
+      bool esMusica(String titulo) {
+        final musicaKeywords = ['music', 'song', 'official', 'audio', 'lyrics', 'live', 'concert', 'álbum', 'album', 'remix', 'cover'];
+        final titleLower = titulo.toLowerCase();
+        return musicaKeywords.any((k) => titleLower.contains(k));
+      }
+      
+      // Estrategia 1: Videos Relacionados (ya suelen ser música)
       try {
            // Necesitamos un objeto Video, intentamos obtenerlo primero
            var video = await _yt.videos.get(VideoId(track.videoId));
@@ -994,8 +1295,8 @@ class AudioProvider with ChangeNotifier {
            var listaRelacionados = relatedVideos?.toList() ?? [];
            if (forceRefresh) listaRelacionados.shuffle();
 
-           for (final v in listaRelacionados.take(10)) {
-              if (!_esDuplicado(v.id.value)) {
+           for (final v in listaRelacionados.take(15)) {
+              if (!_esDuplicado(v.id.value) && esMusica(v.title)) {
                  nuevasSugeridas.add(TrackInfo.desdeVideo(
                     videoId: v.id.value,
                     title: v.title,
@@ -1008,20 +1309,49 @@ class AudioProvider with ChangeNotifier {
          debugPrint('Error obteniendo relacionados: $e');
       }
 
-      // Estrategia 2: Si no hay suficientes relacionados, buscar "Mix" o "Radio"
+      // Estrategia 2: Basado en la cola actual (si hay más de una canción)
+      if (nuevasSugeridas.length < 5 && _queue.length > 1) {
+        // Obtener artistas de la cola (excluyendo la canción actual)
+        final artistasCola = _queue
+            .where((t) => t.videoId != track.videoId)
+            .map((t) => t.author)
+            .where((a) => a.isNotEmpty)
+            .toSet()
+            .take(3);
+        
+        for (final artista in artistasCola) {
+          try {
+            final searchList = await _yt.search.search('$artista music');
+            for (final v in searchList.take(8)) {
+              if (v is Video && !_esDuplicado(v.id.value) && esMusica(v.title)) {
+                nuevasSugeridas.add(TrackInfo.desdeVideo(
+                  videoId: v.id.value,
+                  title: v.title,
+                  author: v.author,
+                  thumbnailUrl: v.thumbnails.mediumResUrl,
+                ));
+              }
+            }
+          } catch (e) {
+            debugPrint('Error buscando por artista de cola: $e');
+          }
+        }
+      }
+
+      // Estrategia 3: Si no hay suficientes, buscar "Mix" o "Radio"
       if (nuevasSugeridas.length < 5) {
          final tituloLimpio = track.title.replaceAll(RegExp(r'[^\w\s]'), '').trim();
          String query = forceRefresh 
             ? 'Mix ${track.author}' 
-            : '${tituloLimpio} ${track.author}';
+            : '${tituloLimpio} ${track.author} music';
          
          if (nuevasSugeridas.isEmpty && forceRefresh) {
-             query = 'Songs similar to ${track.author}';
+             query = 'Songs similar to ${track.author} music';
          }
 
          final searchList = await _yt.search.search(query);
-         for (final video in searchList.take(10)) {
-            if (!_esDuplicado(video.id.value)) {
+         for (final video in searchList.take(15)) {
+            if (video is Video && !_esDuplicado(video.id.value) && esMusica(video.title)) {
                nuevasSugeridas.add(TrackInfo.desdeVideo(
                   videoId: video.id.value,
                   title: video.title,
@@ -1057,6 +1387,8 @@ class AudioProvider with ChangeNotifier {
   void dispose() {
     _yt.close();
     _socketService.disconnect();
+    _localPlayerTimer?.cancel();
+    _localPlayerController?.dispose();
     super.dispose();
   }
 

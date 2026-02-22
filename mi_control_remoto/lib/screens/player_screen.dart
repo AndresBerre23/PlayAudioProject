@@ -42,14 +42,21 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     _datosCargados = false;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final provider = Provider.of<AudioProvider>(context, listen: false);
-      provider.solicitarEstadoActual();
-      Future.delayed(const Duration(milliseconds: 800), () {
-        if (mounted) {
-          setState(() {
-            _datosCargados = true;
-          });
-        }
-      });
+      
+      // En modo local, cargar video inmediatamente si hay un track
+      if (provider.isLocalMode && provider.currentTrack != null) {
+        _cargarVideoFondo(provider.currentTrack!.videoId);
+        _datosCargados = true;
+      } else {
+        provider.solicitarEstadoActual();
+        Future.delayed(const Duration(milliseconds: 800), () {
+          if (mounted) {
+            setState(() {
+              _datosCargados = true;
+            });
+          }
+        });
+      }
     });
   }
 
@@ -71,9 +78,16 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
   Future<void> _cargarPreferenciaVideoFondo() async {
     final prefs = await SharedPreferences.getInstance();
-    setState(() {
-      _videoFondoActivo = prefs.getBool('videoFondoActivo') ?? false;
-    });
+    final audioProvider = Provider.of<AudioProvider>(context, listen: false);
+    
+    // En modo local, siempre activo el video
+    if (audioProvider.isLocalMode) {
+      _videoFondoActivo = true;
+    } else {
+      setState(() {
+        _videoFondoActivo = prefs.getBool('videoFondoActivo') ?? false;
+      });
+    }
   }
 
   Future<void> _guardarPreferenciaVideoFondo(bool valor) async {
@@ -81,31 +95,79 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     await prefs.setBool('videoFondoActivo', valor);
   }
 
+  void _handlePlayPause(AudioProvider provider) {
+    if (provider.isLocalMode && _ytController != null) {
+      final state = _ytController!.value.playerState;
+      if (state == PlayerState.playing) {
+        _ytController!.pause();
+        provider.pauseMusic();
+      } else {
+        _ytController!.play();
+        provider.playLocalPlayer();
+      }
+    } else {
+      provider.togglePlayPause();
+    }
+  }
+
+  void _handlePrevious(AudioProvider provider) {
+    if (provider.isLocalMode && _ytController != null) {
+      // En modo local, reiniciar la canción actual
+      _ytController!.seekTo(const Duration(seconds: 0));
+      provider.seekTo(0);
+    } else {
+      provider.previousTrack();
+    }
+  }
+
+  void _handleNext(AudioProvider provider) {
+    if (provider.isLocalMode) {
+      provider.nextTrack();
+      // El provider.nextTrack() llamará a playTrack que cargará el nuevo video
+    } else {
+      provider.nextTrack();
+    }
+  }
+
+  void _handleSeek(AudioProvider provider, double val) {
+    if (provider.isLocalMode && _ytController != null) {
+      _ytController!.seekTo(Duration(seconds: val.round()));
+    }
+    provider.seekTo(val);
+  }
+
   void _cargarVideoFondo(String videoId) {
     if (_videoIdActual == videoId) return;
     _videoIdActual = videoId;
+    
+    final audioProvider = Provider.of<AudioProvider>(context, listen: false);
     
     setState(() {
       _isVideoReady = false;
     });
 
     final crearControlador = () {
+      // En modo local, reproducir con sonido; en modo normal, silenciar
+      final bool esModoLocal = audioProvider.isLocalMode;
+      
       _ytController = YoutubePlayerController(
         initialVideoId: videoId,
-        flags: const YoutubePlayerFlags(
+        flags: YoutubePlayerFlags(
           autoPlay: true,
-          mute: true,
+          mute: !esModoLocal, // En modo local, no silenciar
           disableDragSeek: true,
-          loop: true,
+          loop: false,
           isLive: false,
           forceHD: true,
           enableCaption: false,
-          hideControls: true,
+          hideControls: !esModoLocal, // En modo local, mostrar controles
           hideThumbnail: true,
         ),
       );
       _ytController!.addListener(() {
-         if (_ytController!.value.isReady) {
+         if (_ytController!.value.isReady && esModoLocal) {
+            _ytController!.setVolume(audioProvider.volume.toInt());
+         } else if (_ytController!.value.isReady && !esModoLocal) {
             _ytController!.mute();
             _ytController!.setVolume(0);
          }
@@ -218,7 +280,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         final String currentVideoId = provider.currentTrack?.videoId ?? 
             (thumbnail.isNotEmpty ? RegExp(r'vi/([^/]+)/').firstMatch(thumbnail)?.group(1) ?? '' : '');
 
-        if (_videoFondoActivo && currentVideoId.isNotEmpty && _videoIdActual != currentVideoId) {
+        // En modo local o con video fondo activo, cargar el video cuando cambie
+        if ((_videoFondoActivo || provider.isLocalMode) && currentVideoId.isNotEmpty && _videoIdActual != currentVideoId) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) _cargarVideoFondo(currentVideoId);
           });
@@ -237,7 +300,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           backgroundColor: Colors.transparent,
           body: Stack(
             children: [
-              if (_videoFondoActivo && currentVideoId.isNotEmpty && _ytController != null)
+              if ((_videoFondoActivo || provider.isLocalMode) && currentVideoId.isNotEmpty && _ytController != null)
                 Positioned.fill(
                   child: IgnorePointer(
                     child: Transform.scale(
@@ -257,7 +320,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                               progressIndicatorColor: Colors.transparent,
                               bufferIndicator: const SizedBox(),
                               onReady: () {
-                                _ytController!.setVolume(0);
+                                // En modo local, mantener el volumen; en modo normal, silenciar
+                                if (!provider.isLocalMode) {
+                                  _ytController!.setVolume(0);
+                                }
                               },
                             ),
                           ),
@@ -266,7 +332,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                     ),
                   ),
                 ),
-              if (_videoFondoActivo && currentVideoId.isNotEmpty && _ytController != null)
+              if ((_videoFondoActivo || provider.isLocalMode) && currentVideoId.isNotEmpty && _ytController != null)
                 Positioned.fill(
                   child: AnimatedOpacity(
                     duration: const Duration(milliseconds: 300),
@@ -394,16 +460,16 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                                   BarraProgresoPlayer(
                                     current: current,
                                     total: total,
-                                    onSeek: (val) => provider.seekTo(val),
+                                    onSeek: (val) => _handleSeek(provider, val),
                                     formatearTiempo: _formatearTiempo,
                                   ),
                                   const SizedBox(height: 20),
                                   ControlesPlayer(
                                     isPlaying: isPlaying,
                                     repeatMode: repeatMode,
-                                    onPlayPause: () => provider.togglePlayPause(),
-                                    onPrevious: () => provider.previousTrack(),
-                                    onNext: () => provider.nextTrack(),
+                                    onPlayPause: () => _handlePlayPause(provider),
+                                    onPrevious: () => _handlePrevious(provider),
+                                    onNext: () => _handleNext(provider),
                                     onRepeat: () => provider.toggleRepeatMode(),
                                     onMostrarFeedback: _mostrarFeedback,
                                   ),

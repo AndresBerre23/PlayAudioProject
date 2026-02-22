@@ -227,4 +227,36 @@ class YouTubeService {
       return 'none';
     }
   }
+
+  // Obtener solo videos gustados
+  Future<List<Map<String, String>>> getLikedVideos() async {
+    if (_youtubeApi == null) return [];
+
+    try {
+      final likedResponse = await _youtubeApi!.playlistItems.list(
+        ['snippet'],
+        playlistId: 'LL', // Playlist de "Me gusta"
+        maxResults: 20,
+      );
+
+      if (likedResponse.items == null || likedResponse.items!.isEmpty) {
+        return [];
+      }
+
+      return likedResponse.items!.map((item) {
+        final snippet = item.snippet!;
+        final resourceId = snippet.resourceId;
+        return {
+          'id': resourceId?.videoId ?? '',
+          'title': snippet.title ?? '',
+          'thumbnail': snippet.thumbnails?.high?.url ?? '',
+          'channel': snippet.videoOwnerChannelTitle ?? snippet.channelTitle ?? '',
+        };
+      }).where((v) => v['id']!.isNotEmpty).toList();
+
+    } catch (e) {
+      debugPrint('Error obteniendo videos gustados: $e');
+      return [];
+    }
+  }
 }

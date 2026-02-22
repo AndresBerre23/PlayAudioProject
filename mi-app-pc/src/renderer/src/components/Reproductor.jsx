@@ -29,6 +29,17 @@ function Reproductor({ url, playing, volume, queue, onVideoIdChange, playbackSet
   const apiReadyRef = useRef(false)
   const autoCrossfadeIniciadoRef = useRef(false) // evitar doble disparo
   const esAutoCrossfadeRef = useRef(false) // indica si el crossfade fue auto-iniciado
+  const skipSilenceRef = useRef(false)
+  const inicioSaltadoRef = useRef(false) // para saber si ya se salto el inicio
+
+  // Sincronizar playbackSettings inicial
+  useEffect(() => {
+    if (playbackSettings) {
+      mixModeRef.current = playbackSettings.mixMode || false
+      mixDurationRef.current = playbackSettings.mixTransitionDuration || 5
+      skipSilenceRef.current = playbackSettings.skipSilence || false
+    }
+  }, [playbackSettings])
 
   // Getters del player activo/inactivo
   const getPlayerActivo = () => playerActivoEsARef.current ? playerARef.current : playerBRef.current
@@ -50,6 +61,7 @@ function Reproductor({ url, playing, volume, queue, onVideoIdChange, playbackSet
       const cleanup = window.electron.onPlaybackSettings((settings) => {
         mixModeRef.current = settings.mixMode || false
         mixDurationRef.current = settings.mixTransitionDuration || 5
+        skipSilenceRef.current = settings.skipSilence || false
       })
       return cleanup
     }
@@ -111,8 +123,23 @@ function Reproductor({ url, playing, volume, queue, onVideoIdChange, playbackSet
                 const sigId = extraerVideoId(siguiente.url)
                 if (sigId) {
                   autoCrossfadeIniciadoRef.current = true
+                  // Enviar MUSIC_ENDED al movil para que maneje las sugeridas
+                  if (window.electron && window.electron.sendMusicEnded) {
+                    window.electron.sendMusicEnded()
+                  }
                   iniciarCrossfadeHaciaAuto(sigId)
                 }
+              }
+            }
+          }
+          
+          // Skip Silence: terminar antes del silencio final
+          if (skipSilenceRef.current && !crossfadeActivoRef.current && duration > 0) {
+            const tiempoRestante = duration - currentTime
+            // Terminar 10 segundos antes del final (silencio/outro)
+            if (tiempoRestante <= 10 && tiempoRestante > 0) {
+              if (window.electron && window.electron.sendMusicEnded) {
+                window.electron.sendMusicEnded()
               }
             }
           }
@@ -225,14 +252,35 @@ function Reproductor({ url, playing, volume, queue, onVideoIdChange, playbackSet
   const hacerCallbacksPlayer = useCallback(() => ({
     onReady: (e) => {
       volumenBaseRef.current = e.target.getVolume() || volumenBaseRef.current
+      
+      // Skip Silence: saltar el inicio de la canción
+      if (skipSilenceRef.current && !inicioSaltadoRef.current) {
+        inicioSaltadoRef.current = true
+        // Saltar a 10 segundos (típicamente después de intro/silencio)
+        setTimeout(() => {
+          try {
+            e.target.seekTo(10, true)
+            e.target.playVideo()
+          } catch (_) {}
+        }, 500)
+      }
+      
       iniciarPolling()
     },
     onStateChange: (e) => {
+      // Cuando la canción termina (estado 0)
       if (e.data === 0 && !crossfadeActivoRef.current) {
         if (window.electron && window.electron.sendMusicEnded) window.electron.sendMusicEnded()
       }
+      // Cuando empieza a reproducir (estado 1)
       if (e.data === 1) {
         iniciarPolling()
+        
+        // Reiniciar flag de inicio saltado cuando cambia de canción
+        if (skipSilenceRef.current) {
+          inicioSaltadoRef.current = false
+        }
+        
         setTimeout(() => {
           const p = getPlayerActivo()
           if (p && p.getDuration && p.getDuration() <= 0) {
@@ -242,6 +290,7 @@ function Reproductor({ url, playing, volume, queue, onVideoIdChange, playbackSet
           }
         }, 5000)
       }
+      // Cuando se pausa (estado 2)
       if (e.data === 2) {
         detenerPolling()
         const p = getPlayerActivo()
