@@ -4,7 +4,6 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart' as yt hide Playlist;
 import '../providers/audio_provider.dart';
 import '../models/track_info.dart';
-import 'player_screen.dart';
 import 'playlist_detail_screen.dart';
 import 'dart:async';
 
@@ -436,7 +435,7 @@ class _MusicScreenState extends State<MusicScreen> {
                                     cardWidth: cardWidth,
                                     onTap: () {
                                       audioProvider.playTrack(track);
-                                      Navigator.push(context, MaterialPageRoute(builder: (_) => PlayerScreen(initialVideoId: track.videoId)));
+                                      audioProvider.expandPlayer();
                                     },
                                   );
                                 },
@@ -463,7 +462,7 @@ class _MusicScreenState extends State<MusicScreen> {
                                     cardWidth: cardWidth,
                                     onTap: () {
                                       audioProvider.playTrack(track);
-                                      Navigator.push(context, MaterialPageRoute(builder: (_) => PlayerScreen(initialVideoId: track.videoId)));
+                                      audioProvider.expandPlayer();
                                     },
                                   );
                                 },
@@ -491,7 +490,7 @@ class _MusicScreenState extends State<MusicScreen> {
                                     cardWidth: cardWidth,
                                     onTap: () {
                                       audioProvider.playTrack(track);
-                                      Navigator.push(context, MaterialPageRoute(builder: (_) => PlayerScreen(initialVideoId: track.videoId)));
+                                      audioProvider.expandPlayer();
                                     },
                                   );
                                 },
@@ -519,7 +518,7 @@ class _MusicScreenState extends State<MusicScreen> {
                                     cardWidth: cardWidth,
                                     onTap: () {
                                       audioProvider.playTrack(track);
-                                      Navigator.push(context, MaterialPageRoute(builder: (_) => PlayerScreen(initialVideoId: track.videoId)));
+                                      audioProvider.expandPlayer();
                                     },
                                   );
                                 },
@@ -584,7 +583,7 @@ class _MusicScreenState extends State<MusicScreen> {
               child: FloatingActionButton(
                 heroTag: 'irAlReproductor',
                 backgroundColor: const Color(0xFF00C6FF),
-                onPressed: () { Navigator.push(context, MaterialPageRoute(builder: (_) => const PlayerScreen())); },
+                onPressed: () { audioProvider.expandPlayer(); },
                 child: const Icon(Icons.music_note, color: Colors.white),
               ),
             ),
@@ -743,7 +742,7 @@ class _MusicScreenState extends State<MusicScreen> {
               tooltip: 'Reproducir',
               onTap: () {
                 audioProvider.playTrack(track);
-                Navigator.push(context, MaterialPageRoute(builder: (_) => PlayerScreen(initialVideoId: track.videoId)));
+                audioProvider.expandPlayer();
               },
             ),
             const SizedBox(width: 4),

@@ -4,6 +4,7 @@ import 'package:audio_service/audio_service.dart';
 import 'providers/audio_provider.dart';
 import 'services/audio_player_handler.dart';
 import 'screens/home_screen.dart';
+import 'widgets/global_player.dart';
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
@@ -12,6 +13,7 @@ late AudioHandler audioHandler;
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   
+  // inicializacion audio service
   audioHandler = await AudioService.init<AudioPlayerHandler>(
     builder: () => AudioPlayerHandler(),
     config: const AudioServiceConfig(
@@ -33,7 +35,7 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
-        ChangeNotifierProvider(create: (_) => AudioProvider()),
+        ChangeNotifierProvider(create: (_) => AudioProvider(audioHandler: audioHandler)),
       ],
       child: MaterialApp(
         navigatorKey: navigatorKey,
@@ -46,6 +48,24 @@ class MyApp extends StatelessWidget {
             secondary: Colors.purpleAccent,
           ),
         ),
+        // inyeccion reproductor global con overlay
+        builder: (context, child) {
+          return Stack(
+            children: [
+              child!,
+              Overlay(
+                initialEntries: [
+                  OverlayEntry(
+                    builder: (context) => const Align(
+                      alignment: Alignment.bottomCenter,
+                      child: GlobalPlayer(),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          );
+        },
         home: const HomeScreen(),
       ),
     );

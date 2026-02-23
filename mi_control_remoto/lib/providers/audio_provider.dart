@@ -66,6 +66,41 @@ class AudioProvider with ChangeNotifier {
   YoutubePlayerController? _localPlayerController;
   YoutubePlayerController? get localPlayerController => _localPlayerController;
   
+  void setGlobalController(YoutubePlayerController? controller) {
+    _localPlayerController = controller;
+    notifyListeners();
+  }
+  
+  // Control del reproductor global (expandir/minimizar)
+  VoidCallback? _onExpandPlayer;
+  void setExpandPlayerCallback(VoidCallback? callback) {
+    _onExpandPlayer = callback;
+  }
+  
+  void expandPlayer() {
+    _onExpandPlayer?.call();
+  }
+  
+  // Video fondo preference
+  bool _videoFondoActivo = false;
+  bool get videoFondoActivo => _videoFondoActivo;
+  
+  void setVideoFondoActivo(bool value) {
+    _videoFondoActivo = value;
+    notifyListeners();
+    _guardarVideoFondoPreference();
+  }
+  
+  Future<void> _guardarVideoFondoPreference() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('videoFondoActivo', _videoFondoActivo);
+  }
+  
+  Future<void> _cargarVideoFondoPreference() async {
+    final prefs = await SharedPreferences.getInstance();
+    _videoFondoActivo = prefs.getBool('videoFondoActivo') ?? _isLocalMode;
+  }
+  
   // Audio Handler para notificación
   AudioHandler? _audioHandler;
   AudioHandler? get audioHandler => _audioHandler;
@@ -151,7 +186,16 @@ class AudioProvider with ChangeNotifier {
   int get mixTransitionDuration => _mixTransitionDuration;
   Map<String, List<double>> get equalizerPresets => _equalizerPresets;
 
-  AudioProvider() {
+  AudioProvider({AudioHandler? audioHandler}) {
+    // Asignar audioHandler directamente si se proporciona
+    if (audioHandler != null) {
+      _audioHandler = audioHandler;
+      debugPrint('[AudioProvider] AudioHandler asignado en constructor');
+      _setupAudioHandlerCallbacks();
+    } else {
+      debugPrint('[AudioProvider] ADVERTENCIA: audioHandler es null en constructor');
+    }
+    
     _socketService.onDataCallback = _onDataReceived;
     _socketService.onConnectionChange = (connected, isIntentional) {
       if (connected && _status != ConnectionStatus.connected) {
@@ -200,9 +244,9 @@ class AudioProvider with ChangeNotifier {
     _setupAudioHandler();
   }
   
-  void _setupAudioHandler() {
-    _audioHandler = audioHandler;
+  void _setupAudioHandlerCallbacks() {
     if (_audioHandler != null && _audioHandler is AudioPlayerHandler) {
+      debugPrint('[AudioProvider] _setupAudioHandlerCallbacks: Configurando callbacks');
       final playerHandler = _audioHandler as AudioPlayerHandler;
       playerHandler.setCallbacks(
         onNext: () => nextTrack(),
@@ -212,7 +256,14 @@ class AudioProvider with ChangeNotifier {
           notifyListeners();
         },
       );
+    } else {
+      debugPrint('[AudioProvider] _setupAudioHandlerCallbacks: _audioHandler es null o no es AudioPlayerHandler');
     }
+  }
+  
+  void _setupAudioHandler() {
+    // Este método ya no se usa - la configuración se hace en el constructor
+    debugPrint('[AudioProvider] _setupAudioHandler llamado (método legacy)');
   }
 
   // Cargar settings desde SharedPreferences
@@ -860,7 +911,9 @@ class AudioProvider with ChangeNotifier {
     _agregarAlHistorial(track);
     
     // Reproducir en modo local
+    debugPrint('[AudioProvider] playTrack: _isLocalMode = $_isLocalMode');
     if (_isLocalMode) {
+      debugPrint('[AudioProvider] playTrack: Modo local - cargando video y background');
       _localPlayerController?.load(track.videoId);
       // Reproducir en segundo plano si está activo
       _playInBackground(track);
@@ -883,25 +936,40 @@ class AudioProvider with ChangeNotifier {
   
   // Reproducir en segundo plano (notificación)
   Future<void> _playInBackground(TrackInfo track) async {
+    debugPrint('[BackgroundAudio] === INICIANDO ===');
+    debugPrint('[BackgroundAudio] _audioHandler es null: ${_audioHandler == null}');
+    debugPrint('[BackgroundAudio] track: ${track.title}');
+    
     if (_audioHandler != null && _audioHandler is AudioPlayerHandler) {
+      debugPrint('[BackgroundAudio] Es AudioPlayerHandler, continuando...');
       final playerHandler = _audioHandler as AudioPlayerHandler;
       
       // Obtener URL de audio usando YouTubeExplode
       try {
+        debugPrint('[BackgroundAudio] Obteniendo manifest para: ${track.videoId}');
         final yt = YoutubeExplode();
         final manifest = await yt.videos.streamsClient.getManifest(track.videoId);
+        debugPrint('[BackgroundAudio] Manifest: audioOnly=${manifest.audioOnly.length}, muxed=${manifest.muxed.length}');
+        
         final audioStream = manifest.audioOnly.firstOrNull;
         
         if (audioStream != null) {
+          debugPrint('[BackgroundAudio] Reproduciendo audio...');
           await playerHandler.playTrack(track, audioStream.url.toString());
           await playerHandler.setVolume(_volume / 100);
           _isBackgroundAudioActive = true;
+          notifyListeners();
+          debugPrint('[BackgroundAudio] === ÉXITO ===');
+        } else {
+          debugPrint('[BackgroundAudio] No se encontró stream de audio');
         }
         
         yt.close();
       } catch (e) {
-        debugPrint('Error al reproducir en segundo plano: $e');
+        debugPrint('[BackgroundAudio] ERROR: $e');
       }
+    } else {
+      debugPrint('[BackgroundAudio] ERROR: audioHandler no disponible');
     }
   }
   

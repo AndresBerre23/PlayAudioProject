@@ -136,7 +136,17 @@ class AudioPlayerHandler extends BaseAudioHandler with SeekHandler {
     
     mediaItem.add(item);
     
-    await _player.setUrl(audioUrl);
+    // Agregar headers para simular un navegador real y evitar 403
+    final audioSource = AudioSource.uri(
+      Uri.parse(audioUrl),
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept': '*/*',
+        'Referer': 'https://www.youtube.com/',
+      },
+    );
+    
+    await _player.setAudioSource(audioSource);
     await _player.play();
   }
   

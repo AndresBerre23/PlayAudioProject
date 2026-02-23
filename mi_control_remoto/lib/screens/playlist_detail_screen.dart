@@ -3,7 +3,6 @@ import 'package:provider/provider.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../providers/audio_provider.dart';
 import '../models/track_info.dart';
-import 'player_screen.dart';
 
 class PlaylistDetailScreen extends StatefulWidget {
   final Playlist playlist;
@@ -93,17 +92,15 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                        icon: const Icon(Icons.play_arrow),
                        label: const Text('Reproducir Todo'),
                        style: ElevatedButton.styleFrom(
-                         backgroundColor: const Color(0xFF00C6FF),
-                         foregroundColor: Colors.white,
-                         padding: const EdgeInsets.symmetric(vertical: 12),
-                       ),
-                        onPressed: _tracks.isEmpty ? null : () {
-                           provider.playPlaylist(_tracks);
-                           if (_tracks.isNotEmpty) {
-                             Navigator.push(context, MaterialPageRoute(builder: (_) => PlayerScreen(initialVideoId: _tracks.first.videoId)));
-                           }
-                        },
-                     ),
+                          backgroundColor: const Color(0xFF00C6FF),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                         onPressed: _tracks.isEmpty ? null : () {
+                            provider.playPlaylist(_tracks);
+                            provider.expandPlayer();
+                         },
+                      ),
                    ),
                    const SizedBox(width: 12),
                    Expanded(
@@ -160,15 +157,15 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                          );
                        },
                      ),
-                      onTap: () {
-                         // Reproducir esta cancion y poner el resto de la playlist en cola?
-                         // O solo esta? Comportamiento estandar: Tocar cancion en playlist reproduce esa y sigue con las demas.
-                         // Para simplificar: Añadimos toda la playlist a la cola (si no esta) y saltamos a este track?
-                         // Mejor: Reproducir track directo.
-                         provider.playTrack(track);
-                         Navigator.push(context, MaterialPageRoute(builder: (_) => PlayerScreen(initialVideoId: track.videoId)));
-                      },
-                   );
+                       onTap: () {
+                          // Reproducir esta cancion y poner el resto de la playlist en cola?
+                          // O solo esta? Comportamiento estandar: Tocar cancion en playlist reproduce esa y sigue con las demas.
+                          // Para simplificar: Añadimos toda la playlist a la cola (si no esta) y saltamos a este track?
+                          // Mejor: Reproducir track directo.
+                          provider.playTrack(track);
+                          provider.expandPlayer();
+                       },
+                    );
                  },
                  childCount: _tracks.length,
                ),
