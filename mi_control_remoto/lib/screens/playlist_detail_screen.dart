@@ -97,10 +97,12 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                          foregroundColor: Colors.white,
                          padding: const EdgeInsets.symmetric(vertical: 12),
                        ),
-                       onPressed: _tracks.isEmpty ? null : () {
-                          provider.playPlaylist(_tracks);
-                          Navigator.push(context, MaterialPageRoute(builder: (_) => const PlayerScreen()));
-                       },
+                        onPressed: _tracks.isEmpty ? null : () {
+                           provider.playPlaylist(_tracks);
+                           if (_tracks.isNotEmpty) {
+                             Navigator.push(context, MaterialPageRoute(builder: (_) => PlayerScreen(initialVideoId: _tracks.first.videoId)));
+                           }
+                        },
                      ),
                    ),
                    const SizedBox(width: 12),
@@ -158,14 +160,14 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                          );
                        },
                      ),
-                     onTap: () {
-                        // Reproducir esta cancion y poner el resto de la playlist en cola?
-                        // O solo esta? Comportamiento estandar: Tocar cancion en playlist reproduce esa y sigue con las demas.
-                        // Para simplificar: Añadimos toda la playlist a la cola (si no esta) y saltamos a este track?
-                        // Mejor: Reproducir track directo.
-                        provider.playTrack(track);
-                        Navigator.push(context, MaterialPageRoute(builder: (_) => const PlayerScreen()));
-                     },
+                      onTap: () {
+                         // Reproducir esta cancion y poner el resto de la playlist en cola?
+                         // O solo esta? Comportamiento estandar: Tocar cancion en playlist reproduce esa y sigue con las demas.
+                         // Para simplificar: Añadimos toda la playlist a la cola (si no esta) y saltamos a este track?
+                         // Mejor: Reproducir track directo.
+                         provider.playTrack(track);
+                         Navigator.push(context, MaterialPageRoute(builder: (_) => PlayerScreen(initialVideoId: track.videoId)));
+                      },
                    );
                  },
                  childCount: _tracks.length,

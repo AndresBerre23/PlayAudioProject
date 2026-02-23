@@ -436,7 +436,7 @@ class _MusicScreenState extends State<MusicScreen> {
                                     cardWidth: cardWidth,
                                     onTap: () {
                                       audioProvider.playTrack(track);
-                                      Navigator.push(context, MaterialPageRoute(builder: (_) => const PlayerScreen()));
+                                      Navigator.push(context, MaterialPageRoute(builder: (_) => PlayerScreen(initialVideoId: track.videoId)));
                                     },
                                   );
                                 },
@@ -463,7 +463,7 @@ class _MusicScreenState extends State<MusicScreen> {
                                     cardWidth: cardWidth,
                                     onTap: () {
                                       audioProvider.playTrack(track);
-                                      Navigator.push(context, MaterialPageRoute(builder: (_) => const PlayerScreen()));
+                                      Navigator.push(context, MaterialPageRoute(builder: (_) => PlayerScreen(initialVideoId: track.videoId)));
                                     },
                                   );
                                 },
@@ -491,7 +491,7 @@ class _MusicScreenState extends State<MusicScreen> {
                                     cardWidth: cardWidth,
                                     onTap: () {
                                       audioProvider.playTrack(track);
-                                      Navigator.push(context, MaterialPageRoute(builder: (_) => const PlayerScreen()));
+                                      Navigator.push(context, MaterialPageRoute(builder: (_) => PlayerScreen(initialVideoId: track.videoId)));
                                     },
                                   );
                                 },
@@ -519,7 +519,7 @@ class _MusicScreenState extends State<MusicScreen> {
                                     cardWidth: cardWidth,
                                     onTap: () {
                                       audioProvider.playTrack(track);
-                                      Navigator.push(context, MaterialPageRoute(builder: (_) => const PlayerScreen()));
+                                      Navigator.push(context, MaterialPageRoute(builder: (_) => PlayerScreen(initialVideoId: track.videoId)));
                                     },
                                   );
                                 },
@@ -743,7 +743,7 @@ class _MusicScreenState extends State<MusicScreen> {
               tooltip: 'Reproducir',
               onTap: () {
                 audioProvider.playTrack(track);
-                Navigator.push(context, MaterialPageRoute(builder: (_) => const PlayerScreen()));
+                Navigator.push(context, MaterialPageRoute(builder: (_) => PlayerScreen(initialVideoId: track.videoId)));
               },
             ),
             const SizedBox(width: 4),

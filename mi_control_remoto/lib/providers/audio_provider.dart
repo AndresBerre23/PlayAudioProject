@@ -5,11 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 import 'package:youtube_player_flutter/youtube_player_flutter.dart';
+import 'package:audio_service/audio_service.dart';
 import '../models/track_info.dart';
 import '../services/discovery_service.dart';
 import '../services/socket_service.dart';
 import '../services/youtube_service.dart';
 import '../services/lyrics_service.dart';
+import '../services/audio_player_handler.dart';
 import '../main.dart';
 import '../screens/home_screen.dart';
 import '../screens/music_screen.dart';
@@ -63,6 +65,12 @@ class AudioProvider with ChangeNotifier {
   bool get isLocalMode => _isLocalMode;
   YoutubePlayerController? _localPlayerController;
   YoutubePlayerController? get localPlayerController => _localPlayerController;
+  
+  // Audio Handler para notificación
+  AudioHandler? _audioHandler;
+  AudioHandler? get audioHandler => _audioHandler;
+  bool _isBackgroundAudioActive = false;
+  bool get isBackgroundAudioActive => _isBackgroundAudioActive;
 
   // Autoplay sugeridas
   bool _autoplaySugeridas = true;
@@ -188,6 +196,23 @@ class AudioProvider with ChangeNotifier {
     // Iniciar ambas tareas en paralelo (no awaitamos tryRestoreSession para no bloquear checkAutoConnect)
     tryRestoreSession();
     _checkAutoConnect();
+    // Configurar audio handler para notificaciones
+    _setupAudioHandler();
+  }
+  
+  void _setupAudioHandler() {
+    _audioHandler = audioHandler;
+    if (_audioHandler != null && _audioHandler is AudioPlayerHandler) {
+      final playerHandler = _audioHandler as AudioPlayerHandler;
+      playerHandler.setCallbacks(
+        onNext: () => nextTrack(),
+        onPrevious: () => previousTrack(),
+        onStop: () {
+          _isBackgroundAudioActive = false;
+          notifyListeners();
+        },
+      );
+    }
   }
 
   // Cargar settings desde SharedPreferences
@@ -834,11 +859,11 @@ class AudioProvider with ChangeNotifier {
     // Agregar al historial
     _agregarAlHistorial(track);
     
-    // NOTA: en isLocalMode ya NO requerimos '_localPlayerController?.load(track.videoId)'
-    // puesto que player_screen reconstruye automáticamente con su propio _ytController.
-    // Solo lo cargamos si _localPlayerController fue inicializado (ej. en background, a futuro).
+    // Reproducir en modo local
     if (_isLocalMode) {
       _localPlayerController?.load(track.videoId);
+      // Reproducir en segundo plano si está activo
+      _playInBackground(track);
     }
     
     _syncQueue(); // Sincronizar cambios en cola (si se agregó)
@@ -854,6 +879,58 @@ class AudioProvider with ChangeNotifier {
     _consultarValoracion(track.videoId);
     // Asegurar buffer para modo autonomo PC
     _ensureQueueBuffer();
+  }
+  
+  // Reproducir en segundo plano (notificación)
+  Future<void> _playInBackground(TrackInfo track) async {
+    if (_audioHandler != null && _audioHandler is AudioPlayerHandler) {
+      final playerHandler = _audioHandler as AudioPlayerHandler;
+      
+      // Obtener URL de audio usando YouTubeExplode
+      try {
+        final yt = YoutubeExplode();
+        final manifest = await yt.videos.streamsClient.getManifest(track.videoId);
+        final audioStream = manifest.audioOnly.firstOrNull;
+        
+        if (audioStream != null) {
+          await playerHandler.playTrack(track, audioStream.url.toString());
+          await playerHandler.setVolume(_volume / 100);
+          _isBackgroundAudioActive = true;
+        }
+        
+        yt.close();
+      } catch (e) {
+        debugPrint('Error al reproducir en segundo plano: $e');
+      }
+    }
+  }
+  
+  // Pausar reproducción en segundo plano
+  Future<void> pauseBackgroundAudio() async {
+    if (_audioHandler != null) {
+      await _audioHandler!.pause();
+      _isPlayingMusic = false;
+      notifyListeners();
+    }
+  }
+  
+  // Reanudar reproducción en segundo plano
+  Future<void> resumeBackgroundAudio() async {
+    if (_audioHandler != null) {
+      await _audioHandler!.play();
+      _isPlayingMusic = true;
+      notifyListeners();
+    }
+  }
+  
+  // Detener reproducción en segundo plano
+  Future<void> stopBackgroundAudio() async {
+    if (_audioHandler != null) {
+      await _audioHandler!.stop();
+      _isBackgroundAudioActive = false;
+      _isPlayingMusic = false;
+      notifyListeners();
+    }
   }
 
   // --- Interno: Letras ---

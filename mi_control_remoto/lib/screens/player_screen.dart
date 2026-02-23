@@ -18,7 +18,9 @@ import '../widgets/equalizer_loading.dart';
 import 'player_settings_screen.dart';
 
 class PlayerScreen extends StatefulWidget {
-  const PlayerScreen({super.key});
+  final String? initialVideoId;
+  
+  const PlayerScreen({super.key, this.initialVideoId});
 
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
@@ -40,24 +42,28 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     WidgetsBinding.instance.addObserver(this);
     _cargarPreferenciaVideoFondo();
     _datosCargados = false;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final provider = Provider.of<AudioProvider>(context, listen: false);
-      
-      // En modo local, cargar video inmediatamente si hay un track
-      if (provider.isLocalMode && provider.currentTrack != null) {
-        _cargarVideoFondo(provider.currentTrack!.videoId);
-        _datosCargados = true;
-      } else {
+    
+    final provider = Provider.of<AudioProvider>(context, listen: false);
+    
+    // En modo local, cargar video inmediatamente si hay un track
+    if (provider.isLocalMode && provider.currentTrack != null) {
+      // Usar el videoId proporcionado o el del track actual
+      final videoId = widget.initialVideoId ?? provider.currentTrack!.videoId;
+      _cargarVideoFondo(videoId);
+      _datosCargados = true;
+    } else {
+      // Si no hay track o no es modo local, pedir estado al PC
+      if (!provider.isLocalMode) {
         provider.solicitarEstadoActual();
-        Future.delayed(const Duration(milliseconds: 800), () {
-          if (mounted) {
-            setState(() {
-              _datosCargados = true;
-            });
-          }
-        });
       }
-    });
+      Future.delayed(const Duration(milliseconds: 500), () {
+        if (mounted) {
+          setState(() {
+            _datosCargados = true;
+          });
+        }
+      });
+    }
   }
 
   @override
@@ -80,13 +86,16 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     final prefs = await SharedPreferences.getInstance();
     final audioProvider = Provider.of<AudioProvider>(context, listen: false);
     
-    // En modo local, siempre activo el video
-    if (audioProvider.isLocalMode) {
-      _videoFondoActivo = true;
+    // Cargar preferencia guardada - funciona tanto en modo local como remoto
+    final savedPreference = prefs.getBool('videoFondoActivo');
+    if (savedPreference != null) {
+      _videoFondoActivo = savedPreference;
     } else {
-      setState(() {
-        _videoFondoActivo = prefs.getBool('videoFondoActivo') ?? false;
-      });
+      // Valor por defecto: true para modo local, false para remoto
+      _videoFondoActivo = audioProvider.isLocalMode;
+    }
+    if (mounted) {
+      setState(() {});
     }
   }
 
