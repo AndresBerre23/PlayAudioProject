@@ -349,8 +349,6 @@ class AudioProvider with ChangeNotifier {
     );
   }
 
-  Timer? _localPlayerTimer;
-
   void _initLocalPlayer() {
     _localPlayerController = YoutubePlayerController(
       initialVideoId: '',
@@ -363,30 +361,20 @@ class AudioProvider with ChangeNotifier {
         forceHD: true,
       ),
     );
-    
-    // Polling timer para actualizar estado
-    _localPlayerTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
-      _updateLocalPlayerState();
-    });
   }
 
-  void _updateLocalPlayerState() {
-    if (!_isLocalMode || _localPlayerController == null) return;
+  void actualizarProgresoDesdeLocal(double posicion, double duracion) {
+    if (!_isLocalMode) return;
     
-    final value = _localPlayerController!.value;
-    final state = value.playerState;
-    final position = value.position;
-    
-    _currentTime = position.inSeconds.toDouble();
-    _totalDuration = _currentTrack?.duration?.inSeconds.toDouble() ?? 
-        (value.isReady ? position.inSeconds.toDouble() + 60 : 180);
-    
-    if (state == PlayerState.ended) {
-      _onTrackEnded();
-    } else if (state == PlayerState.playing) {
-      _isPlayingMusic = true;
-    } else if (state == PlayerState.paused) {
-      _isPlayingMusic = false;
+    _currentTime = posicion;
+    _totalDuration = duracion;
+     
+    // Soporte para Mix DJ en modo local (Crossfade simulado y salto al final predeterminado)
+    if (_mixMode && _queue.length > 1) {
+       final restante = _totalDuration - _currentTime;
+       if (restante <= _mixTransitionDuration && restante > 0 && _currentIndex < _queue.length - 1) {
+           nextTrack();
+       }
     }
     
     notifyListeners();
@@ -401,6 +389,12 @@ class AudioProvider with ChangeNotifier {
   void playLocalPlayer() {
     _localPlayerController?.play();
     _isPlayingMusic = true;
+    notifyListeners();
+  }
+  
+  void setPlayingState(bool isPlaying) {
+    if (!_isLocalMode) return;
+    _isPlayingMusic = isPlaying;
     notifyListeners();
   }
 
@@ -840,8 +834,10 @@ class AudioProvider with ChangeNotifier {
     // Agregar al historial
     _agregarAlHistorial(track);
     
+    // NOTA: en isLocalMode ya NO requerimos '_localPlayerController?.load(track.videoId)'
+    // puesto que player_screen reconstruye automáticamente con su propio _ytController.
+    // Solo lo cargamos si _localPlayerController fue inicializado (ej. en background, a futuro).
     if (_isLocalMode) {
-      // Modo local: reproducir directamente
       _localPlayerController?.load(track.videoId);
     }
     
@@ -1387,7 +1383,6 @@ class AudioProvider with ChangeNotifier {
   void dispose() {
     _yt.close();
     _socketService.disconnect();
-    _localPlayerTimer?.cancel();
     _localPlayerController?.dispose();
     super.dispose();
   }

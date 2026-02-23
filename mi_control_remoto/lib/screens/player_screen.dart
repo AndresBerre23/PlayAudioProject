@@ -100,10 +100,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       final state = _ytController!.value.playerState;
       if (state == PlayerState.playing) {
         _ytController!.pause();
-        provider.pauseMusic();
+        provider.setPlayingState(false);
       } else {
         _ytController!.play();
-        provider.playLocalPlayer();
+        provider.setPlayingState(true);
       }
     } else {
       provider.togglePlayPause();
@@ -165,6 +165,17 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
         ),
       );
       _ytController!.addListener(() {
+         // Reportar progreso al provider cada frame cuando es_ModoLocal
+         if (esModoLocal && _ytController!.value.isReady) {
+            final duracion = _ytController!.metadata.duration.inSeconds.toDouble();
+            final posicion = _ytController!.value.position.inSeconds.toDouble();
+            
+            // Si el video todavía no tiene duración válida o no se ha cargado metadata (A veces muestra 0)
+            if (duracion > 0) {
+               audioProvider.actualizarProgresoDesdeLocal(posicion, duracion);
+            }
+         }
+         
          if (_ytController!.value.isReady && esModoLocal) {
             _ytController!.setVolume(audioProvider.volume.toInt());
          } else if (_ytController!.value.isReady && !esModoLocal) {
@@ -175,6 +186,11 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
             setState(() {
               _isVideoReady = true;
             });
+         }
+         
+         // Detectar Fin de canción
+         if (esModoLocal && _ytController!.value.playerState == PlayerState.ended) {
+           audioProvider.nextTrack();
          }
       });
       setState(() {});
@@ -300,8 +316,52 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           backgroundColor: Colors.transparent,
           body: Stack(
             children: [
-              if ((_videoFondoActivo || provider.isLocalMode) && currentVideoId.isNotEmpty && _ytController != null)
+              if (provider.isLocalMode && currentVideoId.isNotEmpty && _ytController != null) ...[
                 Positioned.fill(
+                  child: IgnorePointer(
+                    child: Transform.scale(
+                      scale: 1.8,
+                      child: FittedBox(
+                        fit: BoxFit.cover,
+                        child: SizedBox(
+                          height: MediaQuery.of(context).size.height,
+                          width: MediaQuery.of(context).size.height * (16 / 9),
+                          child: AnimatedOpacity(
+                            duration: const Duration(milliseconds: 500),
+                            opacity: (_videoFondoActivo && _isVideoReady) ? 1.0 : 0.0,
+                            child: YoutubePlayer(
+                              key: ValueKey('yt_player_$currentVideoId'),
+                              controller: _ytController!,
+                              showVideoProgressIndicator: false,
+                              progressIndicatorColor: Colors.transparent,
+                              bufferIndicator: const SizedBox(),
+                              onReady: () {
+                                if (!provider.isLocalMode) {
+                                  _ytController!.setVolume(0);
+                                }
+                              },
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                if (_videoFondoActivo)
+                  Positioned.fill(
+                    child: AnimatedOpacity(
+                      duration: const Duration(milliseconds: 300),
+                      opacity: !_mostrarLetra ? 1.0 : 0.0,
+                      child: BackdropFilter(
+                        filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
+                        child: Container(
+                          color: const Color(0xFF0F0F1A).withOpacity(0.4),
+                        ),
+                      ),
+                    ),
+                  ),
+              ] else if (_videoFondoActivo && currentVideoId.isNotEmpty && _ytController != null) ...[
+                 Positioned.fill(
                   child: IgnorePointer(
                     child: Transform.scale(
                       scale: 1.8,
@@ -320,10 +380,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                               progressIndicatorColor: Colors.transparent,
                               bufferIndicator: const SizedBox(),
                               onReady: () {
-                                // En modo local, mantener el volumen; en modo normal, silenciar
-                                if (!provider.isLocalMode) {
-                                  _ytController!.setVolume(0);
-                                }
+                                _ytController!.setVolume(0); // Silenciar porque es PC
                               },
                             ),
                           ),
@@ -332,19 +389,19 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                     ),
                   ),
                 ),
-              if ((_videoFondoActivo || provider.isLocalMode) && currentVideoId.isNotEmpty && _ytController != null)
                 Positioned.fill(
-                  child: AnimatedOpacity(
-                    duration: const Duration(milliseconds: 300),
-                    opacity: !_mostrarLetra ? 1.0 : 0.0,
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
-                      child: Container(
-                        color: const Color(0xFF0F0F1A).withOpacity(0.4),
+                    child: AnimatedOpacity(
+                      duration: const Duration(milliseconds: 300),
+                      opacity: !_mostrarLetra ? 1.0 : 0.0,
+                      child: BackdropFilter(
+                        filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
+                        child: Container(
+                          color: const Color(0xFF0F0F1A).withOpacity(0.4),
+                        ),
                       ),
                     ),
                   ),
-                ),
+              ],
               if (!_videoFondoActivo && thumbnail.isNotEmpty)
                 Positioned.fill(
                   child: Opacity(
@@ -400,7 +457,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                           }
                           if (videoId.isNotEmpty) _cargarVideoFondo(videoId);
                         } else {
-                          _ytController?.pause();
+                          // En modo local NO pausamos, porque pausar el video detiene la música
+                          if (!provider.isLocalMode) {
+                            _ytController?.pause();
+                          }
                         }
                       },
                       onVolver: () => Navigator.pop(context),

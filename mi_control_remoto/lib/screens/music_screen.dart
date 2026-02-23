@@ -16,18 +16,18 @@ class MusicScreen extends StatefulWidget {
 }
 
 class _MusicScreenState extends State<MusicScreen> {
-  final TextEditingController _searchController = TextEditingController();
-  List<yt.Video> _searchResults = [];
-  String _filterType = 'Video';
-  List<Playlist> _playlistResults = [];
+  final TextEditingController _controladorBusqueda = TextEditingController();
+  List<yt.Video> _resultadosBusqueda = [];
+  String _tipoFiltro = 'Video';
+  List<Playlist> _resultadosPlaylist = [];
   
-  bool _isLoading = false;
-  Timer? _debounce;
-  bool _skipLogin = false;
+  bool _estaCargando = false;
+  Timer? _temporizadorEspera;
+  bool _omitirLogin = false;
 
-  void _onSearchChanged(String query) {
-    if (_debounce?.isActive ?? false) _debounce!.cancel();
-    _debounce = Timer(const Duration(milliseconds: 500), () {
+  void _alCambiarBusqueda(String query) {
+    if (_temporizadorEspera?.isActive ?? false) _temporizadorEspera!.cancel();
+    _temporizadorEspera = Timer(const Duration(milliseconds: 500), () {
       if (query.isNotEmpty) {
         _buscarVideos(query);
       }
@@ -35,25 +35,25 @@ class _MusicScreenState extends State<MusicScreen> {
   }
 
   Future<void> _buscarVideos(String query) async {
-    setState(() => _isLoading = true);
+    setState(() => _estaCargando = true);
     final audioProvider = Provider.of<AudioProvider>(context, listen: false);
     
-    if (_filterType == 'Video') {
+    if (_tipoFiltro == 'Video') {
        final results = await audioProvider.searchVideos(query);
        if (mounted) {
          setState(() {
-           _searchResults = results;
-           _playlistResults = [];
-           _isLoading = false;
+           _resultadosBusqueda = results;
+           _resultadosPlaylist = [];
+           _estaCargando = false;
          });
        }
     } else {
        final results = await audioProvider.searchPlaylists(query);
        if (mounted) {
          setState(() {
-           _playlistResults = results;
-           _searchResults = [];
-           _isLoading = false;
+           _resultadosPlaylist = results;
+           _resultadosBusqueda = [];
+           _estaCargando = false;
          });
        }
     }
@@ -63,14 +63,14 @@ class _MusicScreenState extends State<MusicScreen> {
   Widget build(BuildContext context) {
     final audioProvider = Provider.of<AudioProvider>(context);
 
-    if (!audioProvider.isLoggedIn && !_skipLogin) {
-      return _buildPantallaDecision(context, audioProvider);
+    if (!audioProvider.isLoggedIn && !_omitirLogin) {
+      return _construirPantallaDecision(context, audioProvider);
     }
 
-    return _buildPantallaBusqueda(context, audioProvider);
+    return _construirPantallaBusqueda(context, audioProvider);
   }
 
-  Widget _buildPantallaDecision(BuildContext context, AudioProvider audioProvider) {
+  Widget _construirPantallaDecision(BuildContext context, AudioProvider audioProvider) {
     return Scaffold(
       backgroundColor: const Color(0xFF0F0F1A),
       body: Stack(
@@ -188,7 +188,7 @@ class _MusicScreenState extends State<MusicScreen> {
                       ),
                       onPressed: () {
                         setState(() {
-                          _skipLogin = true;
+                          _omitirLogin = true;
                         });
                       },
                     ),
@@ -213,7 +213,7 @@ class _MusicScreenState extends State<MusicScreen> {
     );
   }
 
-  Widget _buildPantallaBusqueda(BuildContext context, AudioProvider audioProvider) {
+  Widget _construirPantallaBusqueda(BuildContext context, AudioProvider audioProvider) {
     return Scaffold(
       backgroundColor: const Color(0xFF0F0F1A),
       appBar: AppBar(
@@ -302,7 +302,7 @@ class _MusicScreenState extends State<MusicScreen> {
               icon: const Icon(Icons.person_outline, color: Colors.white54),
               onPressed: () {
                 setState(() {
-                  _skipLogin = false;
+                  _omitirLogin = false;
                 });
               },
             ),
@@ -316,9 +316,9 @@ class _MusicScreenState extends State<MusicScreen> {
               Padding(
                 padding: const EdgeInsets.all(16.0),
                 child: TextField(
-                  controller: _searchController,
+                  controller: _controladorBusqueda,
                   onChanged: (val) {
-                     _onSearchChanged(val);
+                     _alCambiarBusqueda(val);
                      setState(() {});
                   },
                   style: const TextStyle(color: Colors.white),
@@ -339,9 +339,9 @@ class _MusicScreenState extends State<MusicScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 16.0),
                 child: Row(
                   children: [
-                    _buildFilterChip('Video', Icons.movie),
+                    _construirFiltroChip('Video', Icons.movie),
                     const SizedBox(width: 8),
-                    _buildFilterChip('Playlist', Icons.playlist_play),
+                    _construirFiltroChip('Playlist', Icons.playlist_play),
                   ],
                 ),
               ),
@@ -364,8 +364,9 @@ class _MusicScreenState extends State<MusicScreen> {
                       children: [
                         const Icon(Icons.volume_up, color: Color(0xFF00FF88), size: 20),
                         const SizedBox(width: 10),
-                        Text('Volumen', style: GoogleFonts.rajdhani(color: Colors.white, fontWeight: FontWeight.bold)),
-                        const Spacer(),
+                        Expanded(
+                          child: Text('Volumen', style: GoogleFonts.rajdhani(color: Colors.white, fontWeight: FontWeight.bold), overflow: TextOverflow.ellipsis),
+                        ),
                         Text(
                           'PC ${audioProvider.volume.toInt()}% | YT ${audioProvider.musicVolume.toInt()}%',
                           style: const TextStyle(color: Colors.white38, fontSize: 11),
@@ -405,45 +406,173 @@ class _MusicScreenState extends State<MusicScreen> {
                 ),
               ),
               const SizedBox(height: 10),
-              if (_searchController.text.isEmpty && audioProvider.isLoggedIn && audioProvider.recommendedVideos.isNotEmpty)
-                 Expanded(
-                   child: Column(
-                     crossAxisAlignment: CrossAxisAlignment.start,
-                     children: [
-                       Padding(
-                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                         child: Text('Recomendado para ti', style: GoogleFonts.rajdhani(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
-                       ),
-                       Expanded(
-                         child: ListView.builder(
-                           itemCount: audioProvider.recommendedVideos.length,
-                           padding: const EdgeInsets.symmetric(horizontal: 16),
-                           itemBuilder: (context, index) {
-                             final video = audioProvider.recommendedVideos[index];
-                             return _buildVideoRecomendado(video, audioProvider);
-                           },
-                         ),
-                       ),
-                     ],
-                   ),
-                 ),
-              if (_searchController.text.isNotEmpty)
+              // Secciones de contenido cuando no hay búsqueda
+              if (_controladorBusqueda.text.isEmpty)
                 Expanded(
-                  child: _isLoading
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final width = constraints.maxWidth;
+                      // Ancho de tarjeta: ~35% del ancho disponible para mostrar ~3 tarjetas
+                      final cardWidth = (width - 48) / 2.8;
+                      final cardHeight = cardWidth + 55;
+                      
+                      return ListView(
+                        children: [
+                          // Más escuchadas
+                          if (audioProvider.masEscuchadas.isNotEmpty) ...[
+                            _construirTituloSeccion('Más escuchadas', Icons.trending_up, const Color(0xFF00FF88)),
+                            SizedBox(
+                              height: cardHeight,
+                              child: ListView.builder(
+                                scrollDirection: Axis.horizontal,
+                                padding: const EdgeInsets.symmetric(horizontal: 16),
+                                itemCount: audioProvider.masEscuchadas.length.clamp(0, 10),
+                                itemBuilder: (context, index) {
+                                  final track = audioProvider.masEscuchadas[index];
+                                  return _construirTarjetaHorizontal(
+                                    thumbnail: track.thumbnailUrl,
+                                    title: track.title,
+                                    subtitle: track.author,
+                                    cardWidth: cardWidth,
+                                    onTap: () {
+                                      audioProvider.playTrack(track);
+                                      Navigator.push(context, MaterialPageRoute(builder: (_) => const PlayerScreen()));
+                                    },
+                                  );
+                                },
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                          ],
+
+                          // Recientes
+                          if (audioProvider.recientes.isNotEmpty) ...[
+                            _construirTituloSeccion('Reproducidas recientemente', Icons.history, const Color(0xFFFFD700)),
+                            SizedBox(
+                              height: cardHeight,
+                              child: ListView.builder(
+                                scrollDirection: Axis.horizontal,
+                                padding: const EdgeInsets.symmetric(horizontal: 16),
+                                itemCount: audioProvider.recientes.length.clamp(0, 10),
+                                itemBuilder: (context, index) {
+                                  final track = audioProvider.recientes[index];
+                                  return _construirTarjetaHorizontal(
+                                    thumbnail: track.thumbnailUrl,
+                                    title: track.title,
+                                    subtitle: track.author,
+                                    cardWidth: cardWidth,
+                                    onTap: () {
+                                      audioProvider.playTrack(track);
+                                      Navigator.push(context, MaterialPageRoute(builder: (_) => const PlayerScreen()));
+                                    },
+                                  );
+                                },
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                          ],
+
+                          // Me gusta
+                          if (audioProvider.isLoggedIn && audioProvider.likedVideos.isNotEmpty) ...[
+                            _construirTituloSeccion('Me gusta', Icons.favorite, const Color(0xFFFF6B9D)),
+                            SizedBox(
+                              height: cardHeight,
+                              child: ListView.builder(
+                                scrollDirection: Axis.horizontal,
+                                padding: const EdgeInsets.symmetric(horizontal: 16),
+                                itemCount: audioProvider.likedVideos.length.clamp(0, 10),
+                                itemBuilder: (context, index) {
+                                  final video = audioProvider.likedVideos[index];
+                                  final track = TrackInfo.desdeRecomendacion(video);
+                                  return _construirTarjetaHorizontal(
+                                    thumbnail: video['thumbnail'] ?? '',
+                                    title: video['title'] ?? '',
+                                    subtitle: video['channel'] ?? '',
+                                    cardWidth: cardWidth,
+                                    onTap: () {
+                                      audioProvider.playTrack(track);
+                                      Navigator.push(context, MaterialPageRoute(builder: (_) => const PlayerScreen()));
+                                    },
+                                  );
+                                },
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                          ],
+
+                          // Recomendado para ti
+                          if (audioProvider.isLoggedIn && audioProvider.recommendedVideos.isNotEmpty) ...[
+                            _construirTituloSeccion('Recomendado para ti', Icons.auto_awesome, const Color(0xFF00C6FF)),
+                            SizedBox(
+                              height: cardHeight,
+                              child: ListView.builder(
+                                scrollDirection: Axis.horizontal,
+                                padding: const EdgeInsets.symmetric(horizontal: 16),
+                                itemCount: audioProvider.recommendedVideos.length.clamp(0, 10),
+                                itemBuilder: (context, index) {
+                                  final video = audioProvider.recommendedVideos[index];
+                                  final track = TrackInfo.desdeRecomendacion(video);
+                                  return _construirTarjetaHorizontal(
+                                    thumbnail: video['thumbnail'] ?? '',
+                                    title: video['title'] ?? '',
+                                    subtitle: video['channel'] ?? '',
+                                    cardWidth: cardWidth,
+                                    onTap: () {
+                                      audioProvider.playTrack(track);
+                                      Navigator.push(context, MaterialPageRoute(builder: (_) => const PlayerScreen()));
+                                    },
+                                  );
+                                },
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                          ],
+
+                          // Mensaje si no hay nada
+                          if (audioProvider.masEscuchadas.isEmpty && 
+                              audioProvider.recientes.isEmpty && 
+                              (audioProvider.likedVideos.isEmpty || !audioProvider.isLoggedIn) &&
+                              (audioProvider.recommendedVideos.isEmpty || !audioProvider.isLoggedIn))
+                            Padding(
+                              padding: const EdgeInsets.all(40),
+                              child: Column(
+                                children: [
+                                  Icon(Icons.music_note, color: Colors.white.withOpacity(0.2), size: 60),
+                                  const SizedBox(height: 16),
+                                  Text(
+                                    audioProvider.isLoggedIn 
+                                        ? '¡Reproduce algunas canciones!'
+                                        : 'Inicia sesión para ver recomendaciones.',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(color: Colors.white.withOpacity(0.4), fontSize: 14),
+                                  ),
+                                ],
+                              ),
+                            ),
+
+                          const SizedBox(height: 80),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              if (_controladorBusqueda.text.isNotEmpty)
+                Expanded(
+                  child: _estaCargando
                       ? const Center(child: CircularProgressIndicator(color: Color(0xFF00C6FF)))
-                      : _filterType == 'Video' 
+                      : _tipoFiltro == 'Video' 
                         ? ListView.builder(
-                            itemCount: _searchResults.length,
+                            itemCount: _resultadosBusqueda.length,
                             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                             itemBuilder: (context, index) {
-                              return _buildVideoResultado(_searchResults[index], audioProvider);
+                              return _construirResultadoVideo(_resultadosBusqueda[index], audioProvider);
                             },
                           )
                         : ListView.builder(
-                            itemCount: _playlistResults.length,
+                            itemCount: _resultadosPlaylist.length,
                             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                             itemBuilder: (context, index) {
-                              return _buildPlaylistResultado(_playlistResults[index]);
+                              return _construirResultadoPlaylist(_resultadosPlaylist[index]);
                             },
                           ),
                 ),
@@ -464,8 +593,8 @@ class _MusicScreenState extends State<MusicScreen> {
     );
   }
 
-  Widget _buildFilterChip(String label, IconData icon) {
-     final isSelected = _filterType == label;
+  Widget _construirFiltroChip(String label, IconData icon) {
+     final isSelected = _tipoFiltro == label;
      return FilterChip(
         label: Text(label),
         avatar: Icon(icon, size: 16, color: isSelected ? Colors.black : Colors.white),
@@ -473,8 +602,8 @@ class _MusicScreenState extends State<MusicScreen> {
         onSelected: (bool selected) {
            if (selected) {
               setState(() {
-                _filterType = label;
-                if (_searchController.text.isNotEmpty) _buscarVideos(_searchController.text);
+                _tipoFiltro = label;
+                if (_controladorBusqueda.text.isNotEmpty) _buscarVideos(_controladorBusqueda.text);
               });
            }
         },
@@ -487,7 +616,7 @@ class _MusicScreenState extends State<MusicScreen> {
      );
   }
 
-  Widget _buildPlaylistResultado(Playlist playlist) {
+  Widget _construirResultadoPlaylist(Playlist playlist) {
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
@@ -539,25 +668,14 @@ class _MusicScreenState extends State<MusicScreen> {
     );
   }
 
-  Widget _buildVideoRecomendado(Map<String, String> video, AudioProvider audioProvider) {
-    final track = TrackInfo.desdeRecomendacion(video);
-    return _buildTarjetaMusica(
-      thumbnail: video['thumbnail'] ?? '',
-      title: video['title'] ?? '',
-      subtitle: video['channel'] ?? '',
-      track: track,
-      audioProvider: audioProvider,
-    );
-  }
-
-  Widget _buildVideoResultado(yt.Video video, AudioProvider audioProvider) {
+  Widget _construirResultadoVideo(yt.Video video, AudioProvider audioProvider) {
     final track = TrackInfo.desdeVideo(
       videoId: video.id.value,
       title: video.title,
       author: video.author,
       thumbnailUrl: video.thumbnails.mediumResUrl,
     );
-    return _buildTarjetaMusica(
+    return _construirTarjetaMusica(
       thumbnail: video.thumbnails.mediumResUrl,
       title: video.title,
       subtitle: video.author,
@@ -566,7 +684,7 @@ class _MusicScreenState extends State<MusicScreen> {
     );
   }
 
-  Widget _buildTarjetaMusica({
+  Widget _construirTarjetaMusica({
     required String thumbnail,
     required String title,
     required String subtitle,
@@ -619,7 +737,7 @@ class _MusicScreenState extends State<MusicScreen> {
               ),
             ),
             const SizedBox(width: 4),
-            _buildBotonAccion(
+            _construirBotonAccion(
               icono: Icons.play_circle_filled,
               color: const Color(0xFF00C6FF),
               tooltip: 'Reproducir',
@@ -629,7 +747,7 @@ class _MusicScreenState extends State<MusicScreen> {
               },
             ),
             const SizedBox(width: 4),
-            _buildBotonAccion(
+            _construirBotonAccion(
               icono: Icons.playlist_add,
               color: const Color(0xFFFF6B9D),
               tooltip: 'Agregar a cola',
@@ -650,7 +768,7 @@ class _MusicScreenState extends State<MusicScreen> {
     );
   }
 
-  Widget _buildBotonAccion({
+  Widget _construirBotonAccion({
     required IconData icono,
     required Color color,
     required String tooltip,
@@ -668,6 +786,88 @@ class _MusicScreenState extends State<MusicScreen> {
             color: color.withOpacity(0.15),
           ),
           child: Icon(icono, color: color, size: 20),
+        ),
+      ),
+    );
+  }
+
+  // Título de sección con icono y color
+  Widget _construirTituloSeccion(String title, IconData icon, Color color) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      child: Row(
+        children: [
+          Icon(icon, color: color, size: 20),
+          const SizedBox(width: 8),
+          Text(
+            title,
+            style: GoogleFonts.rajdhani(
+              color: Colors.white,
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // Tarjeta horizontal para las secciones
+  Widget _construirTarjetaHorizontal({
+    required String thumbnail,
+    required String title,
+    required String subtitle,
+    required double cardWidth,
+    required VoidCallback onTap,
+  }) {
+    final imageSize = cardWidth - 10;
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: cardWidth,
+        margin: const EdgeInsets.only(right: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: SizedBox(
+                width: imageSize,
+                height: imageSize,
+                child: thumbnail.isNotEmpty
+                    ? Image.network(thumbnail, fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => Container(
+                          color: const Color(0xFF1A1A2E),
+                          child: const Icon(Icons.music_note, color: Colors.white38),
+                        ),
+                      )
+                    : Container(
+                        color: const Color(0xFF1A1A2E),
+                        child: const Icon(Icons.music_note, color: Colors.white38),
+                      ),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.rajdhani(
+                color: Colors.white,
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            Text(
+              subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: Colors.white.withOpacity(0.5),
+                fontSize: 9,
+              ),
+            ),
+          ],
         ),
       ),
     );

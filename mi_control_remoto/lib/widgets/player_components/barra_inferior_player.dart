@@ -89,7 +89,7 @@ class ModalVolumen extends StatelessWidget {
                 children: [
                   const Icon(Icons.desktop_windows, color: Color(0xFF00FF88), size: 20),
                   const SizedBox(width: 8),
-                  Text('Sistema PC', style: GoogleFonts.rajdhani(color: Colors.white)),
+                  Text('Sistema PC/Telefono', style: GoogleFonts.rajdhani(color: Colors.white)),
                   const Spacer(),
                   Text('${p.volume.toInt()}%', style: const TextStyle(color: Color(0xFF00FF88))),
                 ],
