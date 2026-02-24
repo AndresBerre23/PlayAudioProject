@@ -121,17 +121,24 @@ class _GlobalPlayerState extends State<GlobalPlayer> {
             _ytController!.setVolume(0);
          }
          
+         // === EL CAMBIO CRUCIAL ESTÁ AQUÍ ===
          if (_ytController!.value.playerState == PlayerState.playing && !_isVideoReady) {
             setState(() {
               _isVideoReady = true;
             });
-            audioProvider.setPlayingState(true);
+            if (!audioProvider.isBackgroundAudioActive) {
+              audioProvider.setPlayingState(true);
+            }
          } else if (_ytController!.value.playerState == PlayerState.paused) {
-            audioProvider.setPlayingState(false);
+            if (!audioProvider.isBackgroundAudioActive) {
+              audioProvider.setPlayingState(false);
+            }
          }
          
          if (esModoLocal && _ytController!.value.playerState == PlayerState.ended) {
-           audioProvider.nextTrack();
+           if (!audioProvider.isBackgroundAudioActive) {
+             audioProvider.nextTrack();
+           }
          }
       });
       

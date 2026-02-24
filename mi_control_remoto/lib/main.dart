@@ -6,25 +6,29 @@ import 'services/audio_player_handler.dart';
 import 'screens/home_screen.dart';
 import 'widgets/global_player.dart';
 
+
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
 late AudioHandler audioHandler;
 
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  
-  // inicializacion audio service
+
+  // Inicializar audio_service
+
   audioHandler = await AudioService.init<AudioPlayerHandler>(
     builder: () => AudioPlayerHandler(),
-    config: const AudioServiceConfig(
-      androidNotificationChannelId: 'com.miapp.playaudio.channel.audio',
+    config: AudioServiceConfig(
+      androidNotificationChannelId: 'com.example.mi_control_remoto.channel.audio',
       androidNotificationChannelName: 'Reproducción de música',
-      androidNotificationOngoing: true,
+      androidNotificationOngoing: false,
+      androidStopForegroundOnPause: false, // CRÍTICO: Debe ser igual al de JustAudioBackground
       androidShowNotificationBadge: true,
-      notificationColor: Color(0xFF0F0F1A),
+      notificationColor: const Color(0xFF0F0F1A),
     ),
   );
-  
+
   runApp(const MyApp());
 }
 
