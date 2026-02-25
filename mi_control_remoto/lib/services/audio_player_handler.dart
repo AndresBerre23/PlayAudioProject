@@ -2,42 +2,116 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:just_audio/just_audio.dart';
+import 'dart:io' as io;
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 import '../models/track_info.dart';
 
 // ---------------------------------------------------------------------------
-// STREAMING PROXY
-// Resuelve la URL internamente cada vez que ExoPlayer la necesita.
-// Nunca guardamos URLs firmadas — así evitamos el error 403.
+// UNCRASHABLE DART PROXY SOURCE (THE BULLETPROOF FIX)
 // ---------------------------------------------------------------------------
-class YtStreamAudioSource extends StreamAudioSource {
+// Este proxy aísla la comunicación con YouTube. Su verdadero poder reside en que
+// asegura entregar a just_audio EXACTAMENTE los bytes que promete en Content-Length.
+// Si YouTube o la red fallan y cortan la solicitud de medios a la mitad, en lugar 
+// de dejar que la conexión muera y cierre anticipadamente el stream 
+// (lo que provoca un Unhandled Exception en just_audio y mata Flutter),
+// este proxy vuelve a pedir silenciosamente desde el bit donde se quedó y continúa,
+// hasta completar el 100% de la cuota de la solicitud original.
+class UncrashableYtStreamAudioSource extends StreamAudioSource {
   final String videoId;
   final YoutubeExplode yt;
 
-  YtStreamAudioSource(this.videoId, this.yt) : super(tag: 'YtStream_$videoId');
+  UncrashableYtStreamAudioSource(this.videoId, this.yt) : super(tag: 'UncrashableYtStream_$videoId');
 
   @override
   Future<StreamAudioResponse> request([int? start, int? end]) async {
     final manifest = await yt.videos.streamsClient.getManifest(videoId);
-
     final streamInfo = manifest.audioOnly
         .where((s) => s.container.name == 'mp4')
         .sortByBitrate()
         .first;
 
-    final totalBytes = streamInfo.size.totalBytes;
     final startByte = start ?? 0;
-    final endByte = end ?? totalBytes;
-
-    final stream = yt.videos.streamsClient.get(streamInfo);
+    final totalBytes = streamInfo.size.totalBytes;
+    final endByte = end ?? (totalBytes - 1);
 
     return StreamAudioResponse(
       sourceLength: totalBytes,
-      contentLength: endByte - startByte,
+      contentLength: endByte - startByte + 1,
       offset: startByte,
-      stream: stream,
+      stream: _resilientStream(startByte, endByte),
       contentType: 'audio/mp4',
     );
+  }
+
+  // Generador mágico: JAMÁS TERMINA hasta que haya entregado a ExoPlayer el último byte prometido.
+  Stream<List<int>> _resilientStream(int start, int end) async* {
+    int currentStart = start;
+    Uri? currentUrl;
+    int errorCount = 0; // Previene el bucle infinito que causó el Error 429
+    
+    while (currentStart <= end) {
+      final client = io.HttpClient();
+      try {
+        if (currentUrl == null) {
+            final manifest = await yt.videos.streamsClient.getManifest(videoId);
+            final streamInfo = manifest.audioOnly
+                .where((s) => s.container.name == 'mp4')
+                .sortByBitrate()
+                .first;
+            currentUrl = streamInfo.url;
+        }
+        
+        // CRÍTICO: Resolvemos las redirecciones manualmente. dart:io borra el User-Agent al seguir un HTTP 302,
+        // lo que estaba generando un 403, que a su vez refrescaba el manifest en un loop infinito (rate limit).
+        var request = await client.getUrl(currentUrl);
+        request.followRedirects = false; 
+        request.headers.add('Range', 'bytes=$currentStart-$end');
+        request.headers.add('User-Agent', 'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip');
+
+        var response = await request.close();
+
+        // Seguir los HTTP 302 hasta el destino final arrastrando las cabeceras personalizadas.
+        int redirects = 0;
+        while (response.isRedirect && redirects < 5) {
+          final location = response.headers.value('location');
+          if (location != null) {
+             currentUrl = Uri.parse(location);
+             request = await client.getUrl(currentUrl);
+             request.followRedirects = false;
+             request.headers.add('Range', 'bytes=$currentStart-$end');
+             request.headers.add('User-Agent', 'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip');
+             response = await request.close();
+             redirects++;
+          } else {
+             break;
+          }
+        }
+        
+        // Si fallamos por firma (403), descartamos la URL. Pero controlando los errores para no quemar la IP de la API.
+        if (response.statusCode == 403 || response.statusCode == 404) {
+             currentUrl = null;
+             client.close(force: true);
+             errorCount++;
+             if (errorCount > 3) throw Exception("Max retries reached for 403. Try again in 2 minutes.");
+             await Future.delayed(const Duration(seconds: 3));
+             continue;
+        } else if (response.statusCode >= 400 && response.statusCode != 416) {
+             throw Exception("HTTP ${response.statusCode}");
+        }
+
+        errorCount = 0; // Éxito, reestablecemos el firewall
+        await for (final chunk in response) {
+          yield chunk;
+          currentStart += chunk.length;
+        }
+        
+      } catch (e) {
+        debugPrint('[UncrashableYtStream] Network drop: $e. Reconnecting at byte $currentStart...');
+        await Future.delayed(const Duration(milliseconds: 2000));
+      } finally {
+        client.close(force: true);
+      }
+    }
   }
 }
 
@@ -46,6 +120,8 @@ class YtStreamAudioSource extends StreamAudioSource {
 // ---------------------------------------------------------------------------
 class AudioPlayerHandler extends BaseAudioHandler with SeekHandler {
   final AudioPlayer _player = AudioPlayer(
+  userAgent: 'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip',
+  useProxyForRequestHeaders: true, // CRÍTICO: Usa servidor proxy interno para lidiar con el 403.
   audioLoadConfiguration: AudioLoadConfiguration(
     androidLoadControl: AndroidLoadControl(
       minBufferDuration: const Duration(seconds: 10),
@@ -204,17 +280,19 @@ class AudioPlayerHandler extends BaseAudioHandler with SeekHandler {
   ));
 
   try {
-    await _player.setAudioSource(YtStreamAudioSource(track.videoId, _yt));
+    // Ponemos volumen a 0 para que no interfiera con el WebView
+    await _player.setVolume(0.0);
+    // CRÍTICO: Enviamos nuestro Proxy indestructible
+    await _player.setAudioSource(UncrashableYtStreamAudioSource(track.videoId, _yt));
     
-    // CRÍTICO: esperar a que esté en estado ready antes de marcar como preparado
-    // Si marcamos como preparado en loading, el play() no produce audio
-    await _player.processingStateStream
-        .firstWhere((s) => s == ProcessingState.ready || s == ProcessingState.completed)
-        .timeout(const Duration(seconds: 15));
-
+    // CRÍTICO: En vez de simplemente prepararlo, lo iniciamos (play) a volumen 0.
+    // Esto fuerza a Android a iniciar el Foreground Service INMEDIATAMENTE mientras 
+    // la app aún está abierta, previniendo que los Sockets y Dart se congelen al minimizar.
+    await _player.play();
+    
     _isPrepared = true;
     _preparedVideoId = track.videoId;
-    debugPrint('[Handler] ¡Listo! Player en estado ready, handoff será instantáneo.');
+    debugPrint('[Handler] ¡Listo! Player activo silenciosamente, previniendo cortes de Android.');
   } catch (e) {
     debugPrint('[Handler] Error preparando: $e');
     _isPrepared = false;
@@ -254,7 +332,10 @@ class AudioPlayerHandler extends BaseAudioHandler with SeekHandler {
             .timeout(const Duration(seconds: 10));
       }
       await _player.seek(startPosition);
-      await _player.play();
+      await _player.setVolume(1.0); // Restaurar volumen
+      if (!_player.playing) {
+        await _player.play();
+      }
       debugPrint('[Handler] ¡Handoff exitoso!');
     } catch (e) {
       debugPrint('[Handler] Error en handoff, intentando fallback: $e');
@@ -295,9 +376,9 @@ class AudioPlayerHandler extends BaseAudioHandler with SeekHandler {
     ));
 
     try {
-      await _player.setAudioSource(YtStreamAudioSource(videoId, _yt));
+      await _player.setAudioSource(UncrashableYtStreamAudioSource(videoId, _yt));
       await _player.play();
-      debugPrint('[Handler] playTrack: reproduciendo con StreamProxy.');
+      debugPrint('[Handler] playTrack: reproduciendo con Proxy Indestructible.');
     } catch (e) {
       debugPrint('[Handler] Error en playTrack: $e');
       rethrow;

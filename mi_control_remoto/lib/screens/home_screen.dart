@@ -97,7 +97,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
           Align(
             alignment: Alignment.center,
             child: Text(
-              'PlayAudio',
+              'PlAud7',
               style: GoogleFonts.orbitron(
                 color: Colors.white,
                 fontSize: 24,

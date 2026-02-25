@@ -251,18 +251,15 @@ class AudioProvider with ChangeNotifier, WidgetsBindingObserver {
 
   @override
 void didChangeAppLifecycleState(AppLifecycleState state) {
-  // just_audio_background maneja el background automáticamente.
-  // Solo necesitamos sincronizar el estado visual cuando volvemos.
   if (!_isLocalMode || _currentTrack == null) return;
   
   if (state == AppLifecycleState.resumed && _isBackgroundAudioActive) {
-    _isBackgroundAudioActive = false;
-    notifyListeners();
+    if (_videoFondoActivo) {
+      _transitionToForegroundVideo();
+    }
   } else if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
-    if (_isPlayingMusic) {
-      _isBackgroundAudioActive = true;
-      _localPlayerController?.pause();
-      notifyListeners();
+    if (_isPlayingMusic && !_isBackgroundAudioActive) {
+      _transitionToBackgroundAudio();
     }
   }
 }
