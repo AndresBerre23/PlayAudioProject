@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
@@ -61,6 +62,7 @@ class AudioProvider with ChangeNotifier, WidgetsBindingObserver {
   List<TrackInfo> _queue = [];
   int _currentIndex = -1;
   TrackInfo? _currentTrack;
+  TrackInfo? _lastTrack;
   RepeatMode _repeatMode = RepeatMode.off;
   double _currentTime = 0;
   double _totalDuration = 0;
@@ -164,6 +166,7 @@ class AudioProvider with ChangeNotifier, WidgetsBindingObserver {
   List<TrackInfo> get queue => _queue;
   int get currentIndex => _currentIndex;
   TrackInfo? get currentTrack => _currentTrack;
+  TrackInfo? get lastTrack => _lastTrack;
   RepeatMode get repeatMode => _repeatMode;
   double get currentTime => _currentTime;
   double get totalDuration => _totalDuration;
@@ -202,10 +205,10 @@ class AudioProvider with ChangeNotifier, WidgetsBindingObserver {
         _socketService.requestPairing(_ultimoNombreDispositivo);
         Future.delayed(const Duration(milliseconds: 500), () {
           if (_socketService.isConnected) {
-            _socketService.getQueue();
+            // Pedir cola + sugeridas a la PC (nueva API centralizada)
+            _socketService.getQueueAndSuggestions();
             _socketService.requestCurrentState();
             _syncSettings();
-            _syncSuggestions();
           }
         });
       } else if (!connected && _status == ConnectionStatus.connected) {
@@ -327,6 +330,23 @@ void didChangeAppLifecycleState(AppLifecycleState state) {
     } catch (e) {
       debugPrint('Error cargando settings: $e');
     }
+    
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final lastTrackJson = prefs.getString('lastTrackInfo');
+      if (lastTrackJson != null && lastTrackJson.isNotEmpty) {
+        final Map<String, dynamic> trackMap = jsonDecode(lastTrackJson);
+        _lastTrack = TrackInfo(
+          videoId: trackMap['videoId'] ?? '',
+          title: trackMap['title'] ?? 'Sin título',
+          author: trackMap['author'] ?? '',
+          thumbnailUrl: trackMap['thumbnailUrl'] ?? '',
+          url: trackMap['url'] ?? '',
+        );
+      }
+    } catch (e) {
+      debugPrint('Error cargando lastTrackInfo: $e');
+    }
   }
 
   Future<void> _guardarSettings() async {
@@ -423,10 +443,10 @@ void didChangeAppLifecycleState(AppLifecycleState state) {
       Future.delayed(const Duration(milliseconds: 500), () {
         if (_status == ConnectionStatus.waitingForApproval ||
             _status == ConnectionStatus.connected) {
-          _socketService.getQueue();
+          // Usar API centralizada: pedir cola+sugeridas de la PC
+          _socketService.getQueueAndSuggestions();
           _syncSettings();
           _syncPlaybackSettingsToPC();
-          _syncSuggestions();
         }
       });
     } catch (e) {
@@ -532,6 +552,25 @@ void didChangeAppLifecycleState(AppLifecycleState state) {
     );
   }
 
+  void disconnectSilently() {
+    _isLocalMode = false;
+    _status = ConnectionStatus.disconnected;
+    _ip = '';
+    _queue.clear();
+    _currentIndex = -1;
+    _currentTrack = null;
+    _isPlayingMusic = false;
+    _currentTime = 0;
+    _totalDuration = 0;
+    _prepareTimer?.cancel();
+    stopBackgroundAudio();
+    _socketService.disconnect();
+    
+    // Solo notifica al arbol de widgets, pero no hace push a home
+    // Dejando que el boton "Atrás" de la UI maneje su propia transición
+    notifyListeners();
+  }
+
   void _onDataReceived(dynamic data) {
     if (data['type'] == 'STATE_CHANGED') {
       _volume = (data['volume'] as num).toDouble();
@@ -540,7 +579,7 @@ void didChangeAppLifecycleState(AppLifecycleState state) {
     } else if (data['type'] == 'PAIR_ACCEPTED') {
       _status = ConnectionStatus.connected;
       notifyListeners();
-      _syncPlaybackSettingsToPC();
+      // Ya NO enviamos configuracion desde el telefono: esperamos el SYNC_ALL_SETTINGS de la PC
       navigatorKey.currentState?.pushReplacement(
         MaterialPageRoute(builder: (_) => const MusicScreen()),
       );
@@ -608,8 +647,37 @@ void didChangeAppLifecycleState(AppLifecycleState state) {
         _isPlayingMusic = data['isPlaying'] as bool;
       }
       notifyListeners();
+    } else if (data['type'] == 'SYNC_ALL_SETTINGS') {
+      if (data['playbackSettings'] != null) {
+        final settings = data['playbackSettings'];
+        if (settings['mixMode'] != null) _mixMode = settings['mixMode'];
+        if (settings['skipSilence'] != null) _skipSilence = settings['skipSilence'];
+        if (settings['audioQuality'] != null) _audioQuality = settings['audioQuality'];
+        if (settings['mixTransitionDuration'] != null) _mixTransitionDuration = settings['mixTransitionDuration'];
+        
+        if (settings['equalizerBands'] != null) {
+          List<dynamic> list = settings['equalizerBands'];
+          _equalizerBands = list.map((e) => (e as num).toDouble()).toList();
+        }
+        
+        if (settings['repeatMode'] != null) {
+          String rm = settings['repeatMode'];
+          if (rm == 'single') _repeatMode = RepeatMode.single;
+          else if (rm == 'all') _repeatMode = RepeatMode.list;
+          else _repeatMode = RepeatMode.off;
+        }
+      }
+      if (data['autoplaySugeridas'] != null) {
+        _autoplaySugeridas = data['autoplaySugeridas'];
+      }
+      notifyListeners();
+      _guardarSettings();
     } else if (data['type'] == 'MUSIC_ENDED') {
-      _onTrackEnded();
+      // En modo remoto la PC avanza en la cola automaticamente
+      // Solo actualizamos UI si no estamos conectados
+      if (!isConnected) {
+        _onTrackEnded();
+      }
     } else if (data['type'] == 'MUSIC_ERROR') {
       final errorVideoId = data['videoId'] as String?;
       if (errorVideoId != null && errorVideoId.isNotEmpty) {
@@ -617,19 +685,19 @@ void didChangeAppLifecycleState(AppLifecycleState state) {
         if (_currentIndex >= _queue.length) {
           _currentIndex = _queue.isEmpty ? -1 : _queue.length - 1;
         }
-        _syncQueue();
+        if (!isConnected) _syncQueue();
       }
       notifyListeners();
-    } else if (data['type'] == 'RESTORE_QUEUE') {
+    } else if (data['type'] == 'RESTORE_QUEUE' || data['type'] == 'SYNC_QUEUE_FROM_PC') {
       if (data['queue'] != null) {
         final List<dynamic> remoteQueue = data['queue'];
         _queue = remoteQueue
             .map((item) => TrackInfo(
-                  videoId: item['videoId'],
-                  title: item['title'],
-                  author: item['author'],
-                  thumbnailUrl: item['thumbnailUrl'],
-                  url: item['url'],
+                  videoId: item['videoId'] ?? '',
+                  title: item['title'] ?? '',
+                  author: item['author'] ?? '',
+                  thumbnailUrl: item['thumbnailUrl'] ?? '',
+                  url: item['url'] ?? '',
                   duration: item['duration'] != null
                       ? Duration(seconds: (item['duration'] as num).toInt())
                       : null,
@@ -638,6 +706,50 @@ void didChangeAppLifecycleState(AppLifecycleState state) {
         if (_currentTrack == null && _queue.isNotEmpty) {
           _currentIndex = 0;
         }
+        notifyListeners();
+      }
+    } else if (data['type'] == 'QUEUE_AND_SUGGESTIONS_UPDATE') {
+      // La PC envia cola + sugeridas actualizadas
+      if (data['queue'] != null) {
+        final List<dynamic> remoteQueue = data['queue'];
+        _queue = remoteQueue.map((item) => TrackInfo(
+          videoId: item['videoId'] ?? '',
+          title: item['title'] ?? '',
+          author: item['author'] ?? '',
+          thumbnailUrl: item['thumbnailUrl'] ?? '',
+          url: item['url'] ?? '',
+          duration: item['duration'] != null
+              ? Duration(seconds: (item['duration'] as num).toInt())
+              : null,
+        )).toList();
+        final pcIndex = (data['currentIndex'] as num?)?.toInt() ?? -1;
+        if (pcIndex >= 0 && pcIndex < _queue.length) _currentIndex = pcIndex;
+      }
+      if (data['suggestedTracks'] != null) {
+        final List<dynamic> remoteSugs = data['suggestedTracks'];
+        _suggestedTracks = remoteSugs.map((item) => TrackInfo(
+          videoId: item['videoId'] ?? '',
+          title: item['title'] ?? '',
+          author: item['author'] ?? '',
+          thumbnailUrl: item['thumbnailUrl'] ?? '',
+          url: item['url'] ?? '',
+        )).toList();
+      }
+      if (data['autoplaySugeridas'] != null) {
+        _autoplaySugeridas = data['autoplaySugeridas'] as bool;
+      }
+      notifyListeners();
+    } else if (data['type'] == 'SUGGESTIONS_UPDATE') {
+      // La PC genero nuevas sugeridas
+      if (data['suggestedTracks'] != null) {
+        final List<dynamic> remoteSugs = data['suggestedTracks'];
+        _suggestedTracks = remoteSugs.map((item) => TrackInfo(
+          videoId: item['videoId'] ?? '',
+          title: item['title'] ?? '',
+          author: item['author'] ?? '',
+          thumbnailUrl: item['thumbnailUrl'] ?? '',
+          url: item['url'] ?? '',
+        )).toList();
         notifyListeners();
       }
     } else if (data['type'] == 'FORCE_DISCONNECT') {
@@ -656,11 +768,19 @@ void didChangeAppLifecycleState(AppLifecycleState state) {
   }
 
   void solicitarEstadoActual() {
-    if (isConnected) {
-      _socketService.requestCurrentState();
-      _socketService.getQueue();
-    }
+  if (isConnected) {
+    _socketService.requestCurrentState();
+    // Usar API centralizada
+    _socketService.getQueueAndSuggestions();
   }
+}
+
+// Solicitar cola y sugeridas a la PC (para abrir el sheet)
+void solicitarColaYSugeridas() {
+  if (isConnected) {
+    _socketService.getQueueAndSuggestions();
+  }
+}
 
   void _executeWhenConnected(void Function() action) async {
     if (isConnected) {
@@ -871,24 +991,81 @@ void didChangeAppLifecycleState(AppLifecycleState state) {
   }
 
   void playPlaylist(List<TrackInfo> tracks) {
-    if (tracks.isEmpty) return;
-    _queue.clear();
-    _currentIndex = -1;
-    _currentTrack = null;
-    addPlaylistToQueue(tracks);
-    if (_queue.isNotEmpty) playTrack(_queue.first);
-    _syncQueue();
+  if (tracks.isEmpty) return;
+
+  if (!_isLocalMode && isConnected) {
+    // Modo remoto: enviar playlist completa a la PC
+    final trackList = tracks.map((t) => {
+      'videoId': t.videoId,
+      'title': t.title,
+      'author': t.author,
+      'thumbnailUrl': t.thumbnailUrl,
+      'url': t.url,
+    }).toList();
+    _socketService.playPlaylistFromRemote(trackList);
+    return;
   }
 
+  _queue.clear();
+  _currentIndex = -1;
+  _currentTrack = null;
+  addPlaylistToQueue(tracks);
+  if (_queue.isNotEmpty) playTrack(_queue.first);
+  _syncQueue();
+}
+
   void playTrack(TrackInfo track, {bool addToQueueIfPlaying = false}) {
+  // Modo remoto: delegar todo a la PC
+  if (!_isLocalMode && isConnected) {
+    final trackMap = {
+      'videoId': track.videoId,
+      'title': track.title,
+      'author': track.author,
+      'thumbnailUrl': track.thumbnailUrl,
+      'url': track.url,
+    };
     if (addToQueueIfPlaying && _isPlayingMusic) {
-      _queue.add(track);
-      _syncQueue();
-      notifyListeners();
-      return;
+      _socketService.addToQueueRemote(trackMap);
+    } else {
+      _socketService.playTrackFromRemote(trackMap);
+    }
+    // Actualizar UI inmediatamente para buena UX
+    _currentTrack = track;
+    _currentVideoTitle = track.title;
+    _currentVideoThumbnail = track.thumbnailUrl;
+    _isPlayingMusic = true;
+    _agregarAlHistorial(track);
+    _fetchLyricsIfNeeded(track.title, track.author);
+    notifyListeners();
+    return;
+  }
+
+  if (addToQueueIfPlaying && _isPlayingMusic) {
+    _queue.add(track);
+    _syncQueue();
+    notifyListeners();
+    return;
+  }
+
+  _currentTrack = track;
+  _lastTrack = track;
+    
+    // Guardar _lastTrack en persistencia
+    try {
+      SharedPreferences.getInstance().then((prefs) {
+        final trackMap = {
+          'videoId': track.videoId,
+          'title': track.title,
+          'author': track.author,
+          'thumbnailUrl': track.thumbnailUrl,
+          'url': track.url,
+        };
+        prefs.setString('lastTrackInfo', jsonEncode(trackMap));
+      });
+    } catch (e) {
+      debugPrint('Error guardando lastTrack: $e');
     }
 
-    _currentTrack = track;
     _currentVideoTitle = track.title;
     _currentVideoThumbnail = track.thumbnailUrl;
     _currentTime = 0;
@@ -928,14 +1105,15 @@ void didChangeAppLifecycleState(AppLifecycleState state) {
     _syncQueue();
     notifyListeners();
 
-    if (!_isLocalMode) {
-      _executeWhenConnected(() => _socketService.playMusic(track.url));
-    }
+    // _executeWhenConnected(() => _socketService.playMusic(track.url)); // Removed as handled by remote block
     _fetchLyricsIfNeeded(track.title, track.author);
-    _buscarSugeridas(track);
+    // Sugeridas solo en modo local
+    if (_isLocalMode) {
+      _buscarSugeridas(track);
+    }
     _consultarValoracion(track.videoId);
     _ensureQueueBuffer();
-  }
+}
 
   // ---------------------------------------------------------------------------
   // HANDOFF A BACKGROUND
@@ -1170,68 +1348,114 @@ void didChangeAppLifecycleState(AppLifecycleState state) {
   }
 
   void addToQueue(TrackInfo track) {
-    final nuevaInstancia = TrackInfo(
-      videoId: track.videoId,
-      title: track.title,
-      author: track.author,
-      thumbnailUrl: track.thumbnailUrl,
-      url: track.url,
-      duration: track.duration,
-    );
-    _queue.add(nuevaInstancia);
-    _syncQueue();
-    notifyListeners();
+  // Modo remoto: agregar a la cola de la PC
+  if (!_isLocalMode && isConnected) {
+    _socketService.addToQueueRemote({
+      'videoId': track.videoId,
+      'title': track.title,
+      'author': track.author,
+      'thumbnailUrl': track.thumbnailUrl,
+      'url': track.url,
+    });
+    return;
   }
 
-  void removeFromQueue(int index) {
-    if (index < 0 || index >= _queue.length) return;
-    _queue.removeAt(index);
+  final nuevaInstancia = TrackInfo(
+    videoId: track.videoId,
+    title: track.title,
+    author: track.author,
+    thumbnailUrl: track.thumbnailUrl,
+    url: track.url,
+    duration: track.duration,
+  );
+  _queue.add(nuevaInstancia);
+  _syncQueue();
+  notifyListeners();
+}
 
-    if (index == _currentIndex) {
-      if (_isPlayingMusic && _queue.isNotEmpty) {
-        if (index < _queue.length) {
-          playTrack(_queue[index]);
-        } else {
-          _socketService.pauseMusic();
-          _isPlayingMusic = false;
-          _currentIndex = -1;
-          _currentTrack = null;
-        }
+  void removeFromQueue(int index) {
+  // Modo remoto: eliminar de la cola de la PC
+  if (!_isLocalMode && isConnected) {
+    _socketService.removeFromQueueRemote(index);
+    return;
+  }
+
+  if (index < 0 || index >= _queue.length) return;
+  _queue.removeAt(index);
+
+  if (index == _currentIndex) {
+    if (_isPlayingMusic && _queue.isNotEmpty) {
+      if (index < _queue.length) {
+        playTrack(_queue[index]);
       } else {
+        _socketService.pauseMusic();
+        _isPlayingMusic = false;
         _currentIndex = -1;
         _currentTrack = null;
       }
-    } else if (index < _currentIndex) {
-      _currentIndex--;
+    } else {
+      _currentIndex = -1;
+      _currentTrack = null;
     }
-    _syncQueue();
-    notifyListeners();
-    _ensureQueueBuffer();
+  } else if (index < _currentIndex) {
+    _currentIndex--;
   }
+  _syncQueue();
+  notifyListeners();
+  _ensureQueueBuffer();
+}
+
+void clearQueue() {
+  if (!_isLocalMode && isConnected) {
+    _socketService.clearQueueRemote();
+    return;
+  }
+
+  _queue.clear();
+  _currentIndex = -1;
+  _currentTrack = null;
+  _isPlayingMusic = false;
+  if (_isLocalMode) {
+    pauseLocalPlayer();
+    _syncQueue();
+  }
+  notifyListeners();
+}
 
   void reorderQueue(int oldIndex, int newIndex) {
-    if (oldIndex < newIndex) newIndex -= 1;
-    final TrackInfo item = _queue.removeAt(oldIndex);
-    _queue.insert(newIndex, item);
-
-    if (_currentIndex == oldIndex) {
-      _currentIndex = newIndex;
-    } else if (oldIndex < _currentIndex && newIndex >= _currentIndex) {
-      _currentIndex--;
-    } else if (oldIndex > _currentIndex && newIndex <= _currentIndex) {
-      _currentIndex++;
-    }
-    _syncQueue();
-    notifyListeners();
+  // Modo remoto: reordenar en la PC
+  if (!_isLocalMode && isConnected) {
+    _socketService.reorderQueueRemote(oldIndex, newIndex);
+    return;
   }
+
+  if (oldIndex < newIndex) newIndex -= 1;
+  final TrackInfo item = _queue.removeAt(oldIndex);
+  _queue.insert(newIndex, item);
+
+  if (_currentIndex == oldIndex) {
+    _currentIndex = newIndex;
+  } else if (oldIndex < _currentIndex && newIndex >= _currentIndex) {
+    _currentIndex--;
+  } else if (oldIndex > _currentIndex && newIndex <= _currentIndex) {
+    _currentIndex++;
+  }
+  _syncQueue();
+  notifyListeners();
+}
 
   Future<void> recargarSugeridas() async {
-    if (_currentTrack != null) {
-      await _buscarSugeridas(_currentTrack!, forceRefresh: true);
-    } else if (_queue.isNotEmpty) {
-      await _buscarSugeridas(_queue.last, forceRefresh: true);
-    }
+  // Modo remoto: pedir a la PC que recargue
+  if (!_isLocalMode && isConnected) {
+    _socketService.reloadSuggestionsRemote();
+    return;
   }
+  if (_currentTrack != null) {
+    await _buscarSugeridas(_currentTrack!, forceRefresh: true);
+  } else if (_queue.isNotEmpty) {
+    await _buscarSugeridas(_queue.last, forceRefresh: true);
+  }
+}
 
   void _onTrackEnded() {
     if (_mixMode) {
@@ -1251,10 +1475,21 @@ void didChangeAppLifecycleState(AppLifecycleState state) {
       _currentTime = 0;
       _isPlayingMusic = true;
       notifyListeners();
-      _socketService.playMusic(_currentTrack!.url);
+      
+      if (_isLocalMode) {
+        // En modo local la pantalla localPlayer debe encargarse del seekTo(0) e iniciar.
+        // Simulamos un playTrack(mismo track) para forzar su recarga o el seekTo.
+        playTrack(_currentTrack!);
+      } else {
+        _socketService.playMusic(_currentTrack!.url);
+      }
     } else {
       nextTrack();
     }
+  }
+
+  void handleTrackEnded() {
+    _onTrackEnded();
   }
 
   void setMusicVolume(double value) {
@@ -1265,10 +1500,18 @@ void didChangeAppLifecycleState(AppLifecycleState state) {
   }
 
   void toggleAutoplaySugeridas() {
+  // Modo remoto: notificar a la PC
+  if (!_isLocalMode && isConnected) {
+    _socketService.toggleAutoplaySugeridasRemote();
+    // Actualizar UI optimistamente (la PC confirmara via QUEUE_AND_SUGGESTIONS_UPDATE)
     _autoplaySugeridas = !_autoplaySugeridas;
     notifyListeners();
-    _syncSettings();
+    return;
   }
+  _autoplaySugeridas = !_autoplaySugeridas;
+  notifyListeners();
+  _syncSettings();
+}
 
   List<TrackInfo> _getMasEscuchadas() {
     final sorted = _historialReproducciones.entries.toList()

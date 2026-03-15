@@ -16,6 +16,8 @@ body {
   flex-direction: column;
   position: relative;
   background: #0F0F1A;
+  z-index: 1;
+  /* encima del video fondo */
 }
 
 /* Cuando video fondo activo, fondo transparente */
@@ -25,6 +27,40 @@ body {
 
 .dashboard-container.video-fondo-activo .gamer-bg {
   display: none;
+}
+
+/* Capa del video fondo - fija detras de toda la UI */
+.video-fondo-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* Oscurecer el video para que la UI sea legible */
+.video-fondo-layer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  z-index: 1;
+}
+
+/* Iframe del video de fondo */
+.video-fondo-iframe {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 177.78vh;
+  /* 16:9 basado en alto */
+  height: 56.25vw;
+  /* 16:9 basado en ancho */
+  min-width: 100vw;
+  min-height: 100vh;
+  border: none;
+  pointer-events: none;
 }
 
 .dashboard-container.video-fondo-activo .decoration-orb {
@@ -142,18 +178,34 @@ body {
   border-color: #ff4d4d;
 }
 
-/* Main Content */
-.main-content {
+/* Area principal: buscador a pantalla completa */
+.main-area {
   flex: 1;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 30px;
-  padding: 40px;
+  display: flex;
+  flex-direction: column;
+  padding: 24px 36px;
   z-index: 5;
-  max-width: 1400px;
-  margin: 0 auto;
-  width: 100%;
-  box-sizing: border-box;
+  overflow: hidden;
+  /* Espacio para la barra de reproduccion */
+  padding-bottom: 100px;
+}
+
+/* Seccion del buscador */
+.seccion-buscador {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  height: 100%;
+}
+
+.seccion-titulo {
+  font-family: 'Orbitron', sans-serif;
+  font-size: 0.8rem;
+  color: rgba(255, 255, 255, 0.3);
+  letter-spacing: 3px;
+  margin: 0;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
 }
 
 .card {

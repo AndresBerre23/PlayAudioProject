@@ -46,3 +46,7 @@ app.*.map.json
 
 # Google Services
 google-services.json
+
+# Environment Variables
+.env
+.env*

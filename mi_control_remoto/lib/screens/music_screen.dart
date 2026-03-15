@@ -5,6 +5,9 @@ import 'package:youtube_explode_dart/youtube_explode_dart.dart' as yt hide Playl
 import '../providers/audio_provider.dart';
 import '../models/track_info.dart';
 import 'playlist_detail_screen.dart';
+import 'music_screen_remote.dart';
+import 'home_screen.dart';
+import '../widgets/mini_player.dart';
 import 'dart:async';
 
 class MusicScreen extends StatefulWidget {
@@ -61,6 +64,10 @@ class _MusicScreenState extends State<MusicScreen> {
   @override
   Widget build(BuildContext context) {
     final audioProvider = Provider.of<AudioProvider>(context);
+
+    if (!audioProvider.isLocalMode) {
+      return const MusicScreenRemote();
+    }
 
     if (!audioProvider.isLoggedIn && !_omitirLogin) {
       return _construirPantallaDecision(context, audioProvider);
@@ -220,31 +227,20 @@ class _MusicScreenState extends State<MusicScreen> {
         backgroundColor: Colors.transparent,
         elevation: 0,
         centerTitle: true,
-        leading: audioProvider.isConnected && !audioProvider.isLocalMode
-            ? IconButton(
-                icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white),
-                onPressed: () {
-                  showDialog(context: context, builder: (_) => AlertDialog(
-                    backgroundColor: const Color(0xFF1A1A2E),
-                    title: const Text('Cambiar dispositivo', style: TextStyle(color: Colors.white)),
-                    content: const Text('¿Qué quieres hacer?', style: TextStyle(color: Colors.white70)),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(context),
-                        child: const Text('Seguir conectado al PC'),
-                      ),
-                      TextButton(
-                        onPressed: () {
-                          audioProvider.disableLocalMode();
-                          Navigator.pop(context);
-                        },
-                        child: const Text('Volver al inicio', style: TextStyle(color: Colors.orange)),
-                      ),
-                    ],
-                  ));
-                },
-              )
-            : null,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white),
+          onPressed: () {
+            audioProvider.disconnectSilently();
+            Navigator.pushReplacement(
+              context,
+              PageRouteBuilder(
+                pageBuilder: (context, animation1, animation2) => const HomeScreen(),
+                transitionDuration: Duration.zero,
+                reverseTransitionDuration: Duration.zero,
+              ),
+            );
+          },
+        ),
         actions: [
           if (audioProvider.isConnected)
             IconButton(
@@ -577,16 +573,10 @@ class _MusicScreenState extends State<MusicScreen> {
                 ),
             ],
           ),
-          if (audioProvider.isConnected)
-            Positioned(
-              right: 16, bottom: 16,
-              child: FloatingActionButton(
-                heroTag: 'irAlReproductor',
-                backgroundColor: const Color(0xFF00C6FF),
-                onPressed: () { audioProvider.expandPlayer(); },
-                child: const Icon(Icons.music_note, color: Colors.white),
-              ),
-            ),
+          const Align(
+            alignment: Alignment.bottomCenter,
+            child: MiniPlayer(),
+          ),
         ],
       ),
     );

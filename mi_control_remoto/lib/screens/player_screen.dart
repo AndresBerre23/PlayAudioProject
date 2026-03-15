@@ -16,6 +16,7 @@ import '../widgets/player_components/barra_inferior_player.dart';
 import '../widgets/player_components/letras_sincronizadas_player.dart';
 import '../widgets/equalizer_loading.dart';
 import 'player_settings_screen.dart';
+import 'player_screen_remote.dart';
 
 class PlayerScreen extends StatefulWidget {
   final String? initialVideoId;
@@ -199,7 +200,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
          
          // Detectar Fin de canción
          if (esModoLocal && _ytController!.value.playerState == PlayerState.ended) {
-           audioProvider.nextTrack();
+           audioProvider.handleTrackEnded();
          }
       });
       setState(() {});
@@ -291,6 +292,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   Widget build(BuildContext context) {
     return Consumer<AudioProvider>(
       builder: (context, provider, _) {
+        if (!provider.isLocalMode) {
+          return PlayerScreenRemote(initialVideoId: widget.initialVideoId);
+        }
         final thumbnail = provider.currentVideoThumbnail;
         final title = provider.currentVideoTitle.isNotEmpty
             ? provider.currentVideoTitle

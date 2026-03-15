@@ -33,6 +33,14 @@ android {
             "WEB_CLIENT_ID", 
             "\"$clientId\""
         )
+        
+        // API Key de YouTube Data API v3 (puede ser AppWebKey o AndroidKey)
+        val youtubeApiKey = envProps.getProperty("AppWebKey", "").removeSurrounding("\"")
+        buildConfigField(
+            "String", 
+            "YOUTUBE_API_KEY", 
+            "\"$youtubeApiKey\""
+        )
     }
 
     buildTypes {
@@ -103,4 +111,14 @@ dependencies {
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services.auth)
     implementation(libs.googleid)
+
+    // Networking & JSON para YouTube Scraper
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.google.code.gson:gson:2.10.1")
+
+    // WebView para reproducir YouTube
+    implementation("androidx.webkit:webkit:1.10.0")
+
+    // YouTube Extractor (conecta directamente a YouTube como youtube_explode_dart)
+    implementation("com.github.kdroidfilter:YtExtractor:1.0.3")
 }

@@ -5,10 +5,27 @@ import '../providers/audio_provider.dart';
 import '../models/track_info.dart';
 
 // Bottom sheet que muestra la cola de reproduccion y sugeridas
-class ColaReproduccionSheet extends StatelessWidget {
+// En modo remoto, solicita los datos a la PC al abrirse
+class ColaReproduccionSheet extends StatefulWidget {
   const ColaReproduccionSheet({super.key});
 
   @override
+  State<ColaReproduccionSheet> createState() => _ColaReproduccionSheetState();
+}
+
+class _ColaReproduccionSheetState extends State<ColaReproduccionSheet> {
+  @override
+  void initState() {
+    super.initState();
+    // Solicitar datos actualizados a la PC al abrir el sheet
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final provider = context.read<AudioProvider>();
+      if (!provider.isLocalMode && provider.isConnected) {
+        provider.solicitarColaYSugeridas();
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     return Consumer<AudioProvider>(
@@ -16,6 +33,7 @@ class ColaReproduccionSheet extends StatelessWidget {
         final queue = provider.queue;
         final currentIdx = provider.currentIndex;
         final sugeridas = provider.suggestedTracks;
+        final esRemoto = !provider.isLocalMode && provider.isConnected;
 
         return DraggableScrollableSheet(
           initialChildSize: 0.7,
@@ -40,13 +58,32 @@ class ColaReproduccionSheet extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 16),
-                  Text(
-                    'Cola de Reproduccion',
-                    style: GoogleFonts.rajdhani(
-                      color: Colors.white,
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                    ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        'Cola de Reproduccion',
+                        style: GoogleFonts.rajdhani(
+                          color: Colors.white,
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      if (esRemoto) ...[
+                        const SizedBox(width: 8),
+                        // Indicador de que los datos vienen de la PC
+                        Tooltip(
+                          message: 'Sincronizado con la PC',
+                          child: Icon(Icons.computer, color: const Color(0xFF00C6FF), size: 16),
+                        ),
+                        const SizedBox(width: 4),
+                        // Boton actualizar
+                        GestureDetector(
+                          onTap: () => provider.solicitarColaYSugeridas(),
+                          child: const Icon(Icons.refresh, color: Colors.white38, size: 18),
+                        ),
+                      ],
+                    ],
                   ),
                   const SizedBox(height: 8),
                   // Toggle autoplay sugeridas
@@ -96,7 +133,22 @@ class ColaReproduccionSheet extends StatelessWidget {
                           SliverToBoxAdapter(
                             child: Padding(
                               padding: const EdgeInsets.only(left: 16, right: 16, top: 0, bottom: 8),
-                              child: _buildSeccionTitulo('En cola', Icons.queue_music, const Color(0xFF00C6FF)),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  _buildSeccionTitulo('En cola', Icons.queue_music, const Color(0xFF00C6FF)),
+                                  TextButton.icon(
+                                    onPressed: () => provider.clearQueue(),
+                                    icon: const Icon(Icons.delete_sweep, color: Colors.white54, size: 16),
+                                    label: Text('Limpiar', style: GoogleFonts.rajdhani(color: Colors.white54, fontWeight: FontWeight.bold)),
+                                    style: TextButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8), 
+                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                      minimumSize: Size.zero,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         
@@ -105,9 +157,7 @@ class ColaReproduccionSheet extends StatelessWidget {
                           SliverReorderableList(
                             itemCount: queue.length,
                             onReorder: (oldIndex, newIndex) {
-                              if (oldIndex < newIndex) {
-                                newIndex -= 1;
-                              }
+                              // reorderQueue se encarga del ajuste +/- 1
                               provider.reorderQueue(oldIndex, newIndex);
                             },
                             proxyDecorator: (child, index, animation) {
@@ -128,12 +178,8 @@ class ColaReproduccionSheet extends StatelessWidget {
                             },
                             itemBuilder: (context, index) {
                               final track = queue[index];
-                              // Importante: La Key debe identificar al ITEM, no a la posicion.
-                              // Usamos ObjectKey(track) asumiendo que las instancias son unicas en la lista.
-                              // Si hay duplicados (mismo objeto en indices distintos), fallara.
-                              // Pero AudioProvider deberia manejar eso.
                               return ReorderableDelayedDragStartListener(
-                                key: ObjectKey(track), 
+                                key: ObjectKey(track),
                                 index: index,
                                 child: Padding(
                                   padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -156,6 +202,7 @@ class ColaReproduccionSheet extends StatelessWidget {
                                           onPressed: () => provider.removeFromQueue(index),
                                         ),
                                         const SizedBox(width: 6),
+                                        // Arrastre deshabilitado en modo remoto (la PC confirma reorden)
                                         ReorderableDragStartListener(
                                           index: index,
                                           child: const Icon(Icons.drag_handle, color: Colors.white24, size: 20),
@@ -174,8 +221,9 @@ class ColaReproduccionSheet extends StatelessWidget {
                             child: Padding(
                               padding: const EdgeInsets.all(30),
                               child: Center(
-                                child: Text('La cola esta vacia',
-                                  style: TextStyle(color: Colors.white38),
+                                child: Text(
+                                  esRemoto ? 'Cargando cola de la PC...' : 'La cola esta vacia',
+                                  style: const TextStyle(color: Colors.white38),
                                 ),
                               ),
                             ),
@@ -193,7 +241,6 @@ class ColaReproduccionSheet extends StatelessWidget {
                                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                   children: [
                                     _buildSeccionTitulo('Recomendadas', Icons.auto_awesome, const Color(0xFFFF6B9D)),
-                                    // Boton Aleatorio
                                     TextButton.icon(
                                       onPressed: provider.fetchingSugeridas ? null : () => provider.recargarSugeridas(),
                                       icon: provider.fetchingSugeridas 
@@ -211,7 +258,9 @@ class ColaReproduccionSheet extends StatelessWidget {
                                 const SizedBox(height: 4),
                                 Text(
                                   provider.autoplaySugeridas
-                                      ? 'Se reproduciran al terminar la cola'
+                                      ? esRemoto 
+                                          ? 'La PC las reproducira automaticamente'
+                                          : 'Se reproduciran al terminar la cola'
                                       : 'Activa autoplay para reproducir automaticamente',
                                   style: const TextStyle(color: Colors.white24, fontSize: 11),
                                 ),
@@ -233,8 +282,9 @@ class ColaReproduccionSheet extends StatelessWidget {
                                   Padding(
                                     padding: const EdgeInsets.all(20),
                                     child: Center(
-                                      child: Text('Sin sugerencias aun',
-                                        style: TextStyle(color: Colors.white38),
+                                      child: Text(
+                                        esRemoto ? 'La PC esta generando sugerencias...' : 'Sin sugerencias aun',
+                                        style: const TextStyle(color: Colors.white38),
                                       ),
                                     ),
                                   ),

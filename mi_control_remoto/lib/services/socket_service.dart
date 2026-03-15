@@ -233,6 +233,51 @@ class SocketService {
     });
   }
 
+  // Solicitar cola y sugeridas actuales de la PC
+  void getQueueAndSuggestions() {
+    _send({'type': 'GET_QUEUE_AND_SUGGESTIONS'});
+  }
+
+  // Agregar track(s) a la cola de la PC
+  void addToQueueRemote(Map<String, dynamic> track) {
+    _send({'type': 'ADD_TO_QUEUE', 'track': track});
+  }
+
+  // Reproducir un track desde el movil (la PC agrega a cola y genera sugeridas)
+  void playTrackFromRemote(Map<String, dynamic> track) {
+    _send({'type': 'PLAY_TRACK_FROM_REMOTE', 'track': track});
+  }
+
+  // Reproducir una playlist completa desde el movil
+  void playPlaylistFromRemote(List<Map<String, dynamic>> tracks) {
+    _send({'type': 'PLAY_PLAYLIST_FROM_REMOTE', 'tracks': tracks});
+  }
+
+  // Limpiar toda la cola en la PC
+  void clearQueueRemote() {
+    _send({'type': 'PC_LIMPIAR_COLA'});
+  }
+
+  // Reordenar la cola en la PC
+  void reorderQueueRemote(int oldIndex, int newIndex) {
+    _send({'type': 'REORDER_QUEUE', 'oldIndex': oldIndex, 'newIndex': newIndex});
+  }
+
+  // Eliminar track de la cola en la PC por indice
+  void removeFromQueueRemote(int index) {
+    _send({'type': 'REMOVE_FROM_QUEUE', 'index': index});
+  }
+
+  // Toggle autoplay de sugeridas en la PC
+  void toggleAutoplaySugeridasRemote() {
+    _send({'type': 'TOGGLE_AUTOPLAY_SUGERIDAS'});
+  }
+
+  // Recargar sugeridas en la PC
+  void reloadSuggestionsRemote() {
+    _send({'type': 'RELOAD_SUGGESTIONS'});
+  }
+
   void disconnectClient() {
     _send({
       'type': 'DISCONNECT_CLIENT',

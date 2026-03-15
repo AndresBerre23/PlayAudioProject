@@ -2,23 +2,39 @@ import { contextBridge, ipcRenderer } from 'electron'
 
 contextBridge.exposeInMainWorld('electron', {
   process: { versions: process.versions },
-  // Metodos para enviar al Main
+  /* Metodos para enviar al Main */
   pairResponse: (deviceId, accepted, trusted = false) => ipcRenderer.send('PAIR_RESPONSE', { deviceId, accepted, trusted }),
   minimizeApp: () => ipcRenderer.send('MINIMIZE_APP'),
   toggleMaximizeApp: () => ipcRenderer.send('TOGGLE_MAXIMIZE_APP'),
   closeApp: () => ipcRenderer.send('CLOSE_APP'),
-  // Enviar progreso del reproductor al main
+  /* Enviar progreso del reproductor */
   sendMusicProgress: (data) => ipcRenderer.send('MUSIC_PROGRESS', data),
-  // Enviar evento de fin de cancion
+  /* Enviar fin de cancion */
   sendMusicEnded: () => ipcRenderer.send('MUSIC_ENDED'),
-  // Enviar error de reproduccion (video restringido)
+  /* Enviar error de reproduccion */
   sendMusicError: (videoId) => ipcRenderer.send('MUSIC_ERROR', videoId),
-  // Dispositivos de confianza
+  /* Dispositivos de confianza */
   getTrustedDevices: () => ipcRenderer.invoke('GET_TRUSTED_DEVICES'),
   removeTrustedDevice: (name) => ipcRenderer.invoke('REMOVE_TRUSTED_DEVICE', name),
   disconnectDevice: () => ipcRenderer.send('DISCONNECT_DEVICE'),
 
-  // Listeners desde Main
+  /* Busqueda YouTube via proceso main (sin CORS) */
+  buscarYoutube: (query) => ipcRenderer.invoke('BUSCAR_YOUTUBE', query),
+
+  /* Comandos de control desde la PC */
+  pcReproducir: (track) => ipcRenderer.send('PC_REPRODUCIR', track),
+  pcAgregarCola: (track) => ipcRenderer.send('PC_AGREGAR_COLA', track),
+  pcEliminarCola: (idx) => ipcRenderer.send('PC_ELIMINAR_COLA', idx),
+  pcLimpiarCola: () => ipcRenderer.send('PC_LIMPIAR_COLA'),
+  pcSiguiente: () => ipcRenderer.send('PC_SIGUIENTE'),
+  pcAnterior: () => ipcRenderer.send('PC_ANTERIOR'),
+  pcAlternarRepeticion: (modo) => ipcRenderer.send('PC_REPETICION', modo),
+  pcAlternarReproduccion: () => ipcRenderer.send('PC_TOGGLE_PLAY'),
+  pcToggleAutoplay: () => ipcRenderer.send('PC_TOGGLE_AUTOPLAY'),
+  pcRecargarSugeridas: () => ipcRenderer.send('PC_RECARGAR_SUGERIDAS'),
+  setPlaybackSettings: (settings) => ipcRenderer.send('SET_PLAYBACK_SETTINGS_FROM_PC', settings),
+
+  /* Listeners desde Main */
   onSetIp: (callback) => {
     const listener = (_, ip) => callback(ip)
     ipcRenderer.on('SET_IP', listener)
@@ -33,6 +49,11 @@ contextBridge.exposeInMainWorld('electron', {
     const listener = () => callback()
     ipcRenderer.on('CLIENT_CONNECTED', listener)
     return () => ipcRenderer.removeListener('CLIENT_CONNECTED', listener)
+  },
+  onClientDisconnected: (callback) => {
+    const listener = () => callback()
+    ipcRenderer.on('CLIENT_DISCONNECTED', listener)
+    return () => ipcRenderer.removeListener('CLIENT_DISCONNECTED', listener)
   },
   onMusicPlay: (callback) => {
     const listener = (_, url) => callback(url)
@@ -84,5 +105,10 @@ contextBridge.exposeInMainWorld('electron', {
     ipcRenderer.on('PLAYBACK_SETTINGS', listener)
     return () => ipcRenderer.removeListener('PLAYBACK_SETTINGS', listener)
   },
+  // Listener para reproduccion con crossfade (mixMode activo)
+  onMusicPlayWithCrossfade: (callback) => {
+    const listener = (_, url) => callback(url)
+    ipcRenderer.on('MUSIC_PLAY_WITH_CROSSFADE', listener)
+    return () => ipcRenderer.removeListener('MUSIC_PLAY_WITH_CROSSFADE', listener)
+  },
 })
-

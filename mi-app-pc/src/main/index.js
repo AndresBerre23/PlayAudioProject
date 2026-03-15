@@ -18,6 +18,9 @@ let trustedDevices = []
 let currentQueue = []
 let suggestedTracks = []
 let currentTrackUrl = ''
+let currentTrackIndex = -1
+let esBuscandoSugeridas = false
+let autoplaySugeridaActivo = false
 let playbackSettings = { 
   repeatMode: 'none', 
   autoplay: false,
@@ -28,6 +31,7 @@ let playbackSettings = {
   equalizerBands: [0,0,0,0,0,0,0,0,0,0]
 }
 let TRUSTED_FILE = ''
+let SETTINGS_FILE = '' // Archivo para guardar playbackSettings
 
 // --- CONFIGURACION APP ---
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
@@ -47,17 +51,42 @@ protocol.registerSchemesAsPrivileged([
 
 // --- HELPERS ---
 
-function inicializarRutaConfianza() {
+function inicializarRutas() {
   try {
     TRUSTED_FILE = join(app.getPath('userData'), 'trusted_devices.json')
-    // logToFile(`[TRUST] Ruta archivo confianza: ${TRUSTED_FILE}`)
+    SETTINGS_FILE = join(app.getPath('userData'), 'playback_settings.json')
   } catch (e) {
-    console.error(`[TRUST] Error obteniendo ruta userData: ${e.message}`)
+    console.error(`[PATHS] Error obteniendo ruta userData: ${e.message}`)
+  }
+}
+
+function cargarPlaybackSettings() {
+  if (!SETTINGS_FILE) inicializarRutas()
+  try {
+    if (fs.existsSync(SETTINGS_FILE)) {
+      const data = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf-8'))
+      // Fusionar para evitar que configuraciones faltantes rompan el objeto
+      playbackSettings = { ...playbackSettings, ...data }
+      autoplaySugeridaActivo = playbackSettings.autoplay || false
+    }
+  } catch (e) {
+    console.error(`[SETTINGS] Error cargando configuraciones: ${e.message}`)
+  }
+}
+
+function guardarPlaybackSettings() {
+  if (!SETTINGS_FILE) inicializarRutas()
+  try {
+    // Sincronizar campo global con el objeto antes de guardar
+    playbackSettings.autoplay = autoplaySugeridaActivo
+    fs.writeFileSync(SETTINGS_FILE, JSON.stringify(playbackSettings, null, 2), 'utf-8')
+  } catch (e) {
+    console.error(`[SETTINGS] Error guardando configuraciones: ${e.message}`)
   }
 }
 
 function cargarDispositivosConfianza() {
-  if (!TRUSTED_FILE) inicializarRutaConfianza()
+  if (!TRUSTED_FILE) inicializarRutas()
   try {
     if (fs.existsSync(TRUSTED_FILE)) {
       const data = JSON.parse(fs.readFileSync(TRUSTED_FILE, 'utf-8'))
@@ -70,7 +99,7 @@ function cargarDispositivosConfianza() {
 }
 
 function guardarDispositivosConfianza(lista) {
-  if (!TRUSTED_FILE) inicializarRutaConfianza()
+  if (!TRUSTED_FILE) inicializarRutas()
   try {
     fs.writeFileSync(TRUSTED_FILE, JSON.stringify(lista, null, 2), 'utf-8')
   } catch (e) {
@@ -190,8 +219,9 @@ function createWindow() {
 app.whenReady().then(() => {
   electronApp.setAppUserModelId('com.electron')
   
-  inicializarRutaConfianza()
+  inicializarRutas()
   trustedDevices = cargarDispositivosConfianza()
+  cargarPlaybackSettings() // <--- Nueva llamada para cargar configuraciones guardadas
   console.log(`Dispositivos cargados: ${trustedDevices.length}`)
 
   app.on('browser-window-created', (_, window) => {
@@ -295,9 +325,27 @@ function sendAppStatus() {
       queueSize: currentQueue.length,
       queue: currentQueue,
       suggestedTracks: suggestedTracks,
+      currentTrackIndex: currentTrackIndex,
+      autoplaySugeridas: autoplaySugeridaActivo,
       playbackSettings: playbackSettings
     }
     mainWindow.webContents.send('APP_STATUS', status)
+  }
+}
+
+// Enviar cola y sugeridas al movil conectado (o a un ws especifico)
+function enviarColaYSugeridas(wsCliente) {
+  const payload = JSON.stringify({
+    type: 'QUEUE_AND_SUGGESTIONS_UPDATE',
+    queue: currentQueue,
+    suggestedTracks: suggestedTracks,
+    currentIndex: currentTrackIndex,
+    autoplaySugeridas: autoplaySugeridaActivo,
+  })
+  if (wsCliente) {
+    if (wsCliente.readyState === 1) wsCliente.send(payload)
+  } else {
+    broadcast(JSON.parse(payload))
   }
 }
 
@@ -322,6 +370,11 @@ wss.on('connection', async (ws) => {
         if (esConfianza) {
           ws.isPaired = true
           ws.send(JSON.stringify({ type: 'PAIR_ACCEPTED' }))
+          ws.send(JSON.stringify({ 
+            type: 'SYNC_ALL_SETTINGS', 
+            playbackSettings,
+            autoplaySugeridas: autoplaySugeridaActivo 
+          }))
           if (mainWindow) {
             mainWindow.webContents.send('CLIENT_CONNECTED')
             setImmediate(() => {
@@ -362,27 +415,135 @@ wss.on('connection', async (ws) => {
       } else if (data.type === 'SYNC_QUEUE') {
          currentQueue = data.queue || []
          sendAppStatus()
-       } else if (data.type === 'SYNC_SETTINGS') {
+        } else if (data.type === 'SYNC_SETTINGS') {
           playbackSettings = {
-             repeatMode: data.repeatMode || 'none',
-             autoplay: data.autoplay || false
+            ...playbackSettings,
+            repeatMode: data.repeatMode || 'none',
+            autoplay: data.autoplay || false
           }
-       } else if (data.type === 'SYNC_PLAYBACK_SETTINGS') {
+          autoplaySugeridaActivo = playbackSettings.autoplay
+          guardarPlaybackSettings()
+        } else if (data.type === 'SYNC_PLAYBACK_SETTINGS') {
           playbackSettings = {
-             ...playbackSettings,
-             audioQuality: data.audioQuality || 1,
-             skipSilence: data.skipSilence || false,
-             mixMode: data.mixMode || false,
-             mixTransitionDuration: data.mixTransitionDuration || 5,
-             equalizerBands: data.equalizerBands || [0,0,0,0,0,0,0,0,0,0]
+            ...playbackSettings,
+            repeatMode: data.repeatMode || playbackSettings.repeatMode || 'none',
+            audioQuality: data.audioQuality ?? playbackSettings.audioQuality,
+            skipSilence: data.skipSilence ?? playbackSettings.skipSilence,
+            mixMode: data.mixMode ?? playbackSettings.mixMode,
+            mixTransitionDuration: data.mixTransitionDuration ?? playbackSettings.mixTransitionDuration,
+            equalizerBands: data.equalizerBands || playbackSettings.equalizerBands
           }
+          guardarPlaybackSettings()
           // Enviar al renderer
           if (mainWindow) mainWindow.webContents.send('PLAYBACK_SETTINGS', playbackSettings)
           sendAppStatus()
        } else if (data.type === 'GET_QUEUE') {
          ws.send(JSON.stringify({ type: 'RESTORE_QUEUE', queue: currentQueue }))
+      } else if (data.type === 'GET_QUEUE_AND_SUGGESTIONS') {
+        // El movil pide la cola y sugeridas actuales de la PC
+        enviarColaYSugeridas(ws)
+      } else if (data.type === 'ADD_TO_QUEUE') {
+        // Movil agrega canciones a la cola de la PC
+        const tracksNuevos = data.tracks || (data.track ? [data.track] : [])
+        let agrego = false
+        for (const t of tracksNuevos) {
+          if (t && t.url && !currentQueue.some(q => q.videoId === t.videoId)) {
+            currentQueue.push(t)
+            agrego = true
+          }
+        }
+        if (agrego) {
+          sendAppStatus()
+          broadcast({ type: 'SYNC_QUEUE_FROM_PC', queue: currentQueue })
+          // Generar sugeridas si es la primera cancion y no hay
+          if (suggestedTracks.length < 3) {
+            const semilla = currentQueue[currentTrackIndex] || currentQueue[0]
+            if (semilla) buscarSugeridasPC(semilla)
+          }
+        }
+      } else if (data.type === 'PLAY_TRACK_FROM_REMOTE') {
+        // Movil solicita reproducir un track especifico
+        const track = data.track
+        if (!track || !track.url) return
+        const idxExistente = currentQueue.findIndex(q => q.videoId === track.videoId)
+        if (idxExistente === -1) {
+          currentQueue.push(track)
+          currentTrackIndex = currentQueue.length - 1
+        } else {
+          currentTrackIndex = idxExistente
+        }
+        currentTrackUrl = track.url
+        reproducirEnPC(track.url)
+        sendAppStatus()
+        enviarColaYSugeridas(null)
+        // Buscar sugeridas basadas en este track
+        buscarSugeridasPC(track)
+      } else if (data.type === 'PLAY_PLAYLIST_FROM_REMOTE') {
+        // Movil envia una playlist completa para reproducir
+        const tracks = data.tracks || []
+        if (tracks.length === 0) return
+        currentQueue = [...tracks]
+        currentTrackIndex = 0
+        currentTrackUrl = tracks[0].url
+        // Usa reproducirEnPC para que el mixMode tambien aplique al saltar de playlist (si esta activo)
+        reproducirEnPC(tracks[0].url)
+        sendAppStatus()
+        enviarColaYSugeridas(null)
+        // Generar sugeridas basadas en la primera cancion
+        buscarSugeridasPC(tracks[0])
+      } else if (data.type === 'REORDER_QUEUE') {
+        // Movil reordena la cola
+        let { oldIndex, newIndex } = data
+        if (oldIndex < 0 || oldIndex >= currentQueue.length) return
+        if (newIndex < 0) newIndex = 0
+        if (newIndex >= currentQueue.length) newIndex = currentQueue.length - 1
+        const [item] = currentQueue.splice(oldIndex, 1)
+        currentQueue.splice(newIndex, 0, item)
+        // Actualizar currentTrackIndex
+        if (currentTrackIndex === oldIndex) currentTrackIndex = newIndex
+        else if (oldIndex < currentTrackIndex && newIndex >= currentTrackIndex) currentTrackIndex--
+        else if (oldIndex > currentTrackIndex && newIndex <= currentTrackIndex) currentTrackIndex++
+        sendAppStatus()
+        broadcast({ type: 'SYNC_QUEUE_FROM_PC', queue: currentQueue })
+      } else if (data.type === 'REMOVE_FROM_QUEUE') {
+        // Movil elimina un track de la cola
+        const idx = data.index
+        if (idx >= 0 && idx < currentQueue.length) {
+          currentQueue.splice(idx, 1)
+          if (idx < currentTrackIndex) currentTrackIndex--
+          else if (idx === currentTrackIndex && currentQueue.length > 0) {
+            const next = currentQueue[currentTrackIndex] || currentQueue[currentTrackIndex - 1]
+            if (next) {
+              currentTrackUrl = next.url
+              if (mainWindow) mainWindow.webContents.send('MUSIC_PLAY', next.url)
+            }
+          }
+          sendAppStatus()
+          broadcast({ type: 'SYNC_QUEUE_FROM_PC', queue: currentQueue })
+        }
+      } else if (data.type === 'PC_LIMPIAR_COLA') {
+        // Movil limpia toda la cola
+        currentQueue = []
+        currentTrackIndex = -1
+        currentTrackUrl = ''
+        if (mainWindow) {
+          mainWindow.webContents.send('MUSIC_PAUSE')
+          mainWindow.webContents.send('MUSIC_STOP')
+        }
+        broadcast({ type: 'SYNC_QUEUE_FROM_PC', queue: currentQueue })
+        sendAppStatus()
+        enviarColaYSugeridas(null)
+      } else if (data.type === 'TOGGLE_AUTOPLAY_SUGERIDAS') {
+        autoplaySugeridaActivo = !autoplaySugeridaActivo
+        sendAppStatus()
+        enviarColaYSugeridas(null)
+      } else if (data.type === 'RELOAD_SUGGESTIONS') {
+        // Movil pide refrescar sugeridas
+        const semilla = currentQueue[currentTrackIndex] || currentQueue[currentQueue.length - 1]
+        if (semilla) buscarSugeridasPC(semilla, true)
       } else if (data.type === 'SYNC_SUGGESTIONS') {
-         suggestedTracks = data.suggestions || []
+        // Compatibilidad: si viene del movil modo antiguo, ignorar cuando la PC ya tiene sugeridas
+        if (suggestedTracks.length === 0) suggestedTracks = data.suggestions || []
       } else if (data.type === 'GET_CURRENT_STATE') {
          // El movil solicita el estado actual: pedirle al renderer que envie un MUSIC_PROGRESS inmediato
          if (mainWindow) mainWindow.webContents.send('REQUEST_PROGRESS')
@@ -398,7 +559,9 @@ wss.on('connection', async (ws) => {
     const vol = await loudness.getVolume()
     const muted = await loudness.getMuted()
     ws.send(JSON.stringify({ type: 'STATE_CHANGED', volume: vol, muted: muted }))
-  } catch (e) {}
+  } catch (err) {
+    console.error(`Error obteniendo volumen: ${err.message}`)
+  }
 })
 
 // Polling Volumen
@@ -440,6 +603,11 @@ ipcMain.on('PAIR_RESPONSE', (event, { deviceId, accepted, trusted }) => {
     if (accepted) {
       pending.ws.isPaired = true
       pending.ws.send(JSON.stringify({ type: 'PAIR_ACCEPTED' }))
+      pending.ws.send(JSON.stringify({ 
+        type: 'SYNC_ALL_SETTINGS', 
+        playbackSettings,
+        autoplaySugeridas: autoplaySugeridaActivo 
+      }))
       if (trusted) {
         const yaExiste = trustedDevices.some(d => d.name === pending.deviceName)
         if (!yaExiste) {
@@ -461,49 +629,63 @@ ipcMain.on('MUSIC_PROGRESS', (event, data) => {
 })
 
 ipcMain.on('MUSIC_ENDED', () => {
-  if (wss.clients.size > 0) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
     broadcast({ type: 'MUSIC_ENDED' })
+    avanzarEnCola()
   } else {
-    // Modo Autonomo
-    const cleanUrl = (url) => url ? url.replace(/#t=\d+$/, '') : ''
-    const currentClean = cleanUrl(currentTrackUrl)
-    let currentIndex = currentQueue.findIndex(t => cleanUrl(t.url) === currentClean)
-    
-    if (currentIndex === -1 && currentTrackUrl) {
-       currentIndex = currentQueue.findIndex(t => t.url && t.url.includes(currentClean))
-    }
-    if (currentIndex === -1) currentIndex = -1
-
-    let nextIndex = -1
-    if (playbackSettings.repeatMode === 'single') {
-       nextIndex = currentIndex
-       if (currentIndex === -1 && currentQueue.length > 0) nextIndex = 0
-    } else {
-       nextIndex = currentIndex + 1
-       if (nextIndex >= currentQueue.length) {
-          if (playbackSettings.repeatMode === 'all') {
-             nextIndex = 0
-          } else {
-             nextIndex = -1
-          }
-       }
-    }
-
-    if (nextIndex >= 0 && nextIndex < currentQueue.length) {
-       const nextTrack = currentQueue[nextIndex]
-       currentTrackUrl = nextTrack.url
-       if (mainWindow) mainWindow.webContents.send('MUSIC_PLAY', nextTrack.url)
-    } else {
-       if (playbackSettings.autoplay && suggestedTracks.length > 0) {
-          const suggestion = suggestedTracks.shift()
-          currentQueue.push(suggestion)
-          currentTrackUrl = suggestion.url
-          if (mainWindow) mainWindow.webContents.send('MUSIC_PLAY', suggestion.url)
-          sendAppStatus()
-       }
-    }
+    avanzarEnCola()
   }
 })
+
+// Reproduce un URL en la PC usando crossfade si el Mix Mode esta activo
+function reproducirEnPC(url, forzarDirecto = false) {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  if (!forzarDirecto && playbackSettings.mixMode) {
+    mainWindow.webContents.send('MUSIC_PLAY_WITH_CROSSFADE', url)
+  } else {
+    mainWindow.webContents.send('MUSIC_PLAY', url)
+  }
+  broadcast({ type: 'NOW_PLAYING', url })
+}
+
+// Avanza en la cola. Si se acaban las canciones, usa sugeridas (si autoplay activo)
+function avanzarEnCola() {
+  if (playbackSettings.repeatMode === 'single') {
+    // Repetir la cancion actual
+    if (currentTrackUrl) reproducirEnPC(currentTrackUrl, true)
+    return
+  }
+
+  let nextIndex = currentTrackIndex + 1
+  if (nextIndex >= currentQueue.length) {
+    if (playbackSettings.repeatMode === 'all' && currentQueue.length > 0) {
+      nextIndex = 0
+    } else if (autoplaySugeridaActivo && suggestedTracks.length > 0) {
+      // Tomar la primera sugerida y moverla a la cola
+      const sugerida = suggestedTracks.shift()
+      currentQueue.push(sugerida)
+      nextIndex = currentQueue.length - 1
+      // Si quedan pocas sugeridas, generar mas
+      if (suggestedTracks.length < 3) {
+        const semilla = currentQueue[currentTrackIndex] || sugerida
+        buscarSugeridasPC(semilla)
+      }
+    } else {
+      nextIndex = -1
+    }
+  }
+
+  if (nextIndex >= 0 && nextIndex < currentQueue.length) {
+    currentTrackIndex = nextIndex
+    const nextTrack = currentQueue[nextIndex]
+    currentTrackUrl = nextTrack.url
+    // Usar crossfade si mixMode activo
+    reproducirEnPC(nextTrack.url)
+    broadcast({ type: 'MUSIC_PLAY', url: nextTrack.url })
+    sendAppStatus()
+    enviarColaYSugeridas(null)
+  }
+}
 
 // Video no reproducible: remover de cola y avanzar
 ipcMain.on('MUSIC_ERROR', (event, videoId) => {
@@ -542,4 +724,285 @@ ipcMain.on('MINIMIZE_APP', () => {
 
 ipcMain.on('CLOSE_APP', () => {
   if (mainWindow) mainWindow.close()
+})
+
+// --- BUSQUEDA YOUTUBE via Invidious (sin CORS, proceso main) ---
+const INVIDIOUS_HOSTS = [
+  'inv.nadeko.net',
+  'invidious.nerdvpn.de',
+  'yewtu.be',
+  'invidious.privacyredirect.com',
+  'iv.melmac.space',
+  'invidious.slipfox.xyz',
+]
+
+async function buscarEnInvidious(query, hostIdx = 0) {
+  if (hostIdx >= INVIDIOUS_HOSTS.length) return null
+  const host = INVIDIOUS_HOSTS[hostIdx]
+  const fields = 'videoId,title,author,lengthSeconds,videoThumbnails'
+  const ruta = `/api/v1/search?q=${encodeURIComponent(query)}&type=video&fields=${fields}`
+
+  return new Promise((resolve) => {
+    const timeout = setTimeout(() => {
+      resolve(null)
+    }, 8000)
+
+    try {
+      /* net.request de Electron: no tiene restricciones CORS ni TLS */
+      const req = net.request({
+        method: 'GET',
+        protocol: 'https:',
+        hostname: host,
+        path: ruta,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+          Accept: 'application/json',
+        }
+      })
+
+      let data = ''
+      req.on('response', (res) => {
+        if (res.statusCode !== 200) {
+          clearTimeout(timeout)
+          resolve(null)
+          return
+        }
+        res.on('data', (chunk) => { data += chunk.toString() })
+        res.on('end', () => {
+          clearTimeout(timeout)
+          try {
+            const json = JSON.parse(data)
+            if (Array.isArray(json)) resolve(json)
+            else resolve(null)
+          } catch {
+            resolve(null)
+          }
+        })
+        res.on('error', () => { clearTimeout(timeout); resolve(null) })
+      })
+      req.on('error', () => { clearTimeout(timeout); resolve(null) })
+      req.end()
+    } catch {
+      clearTimeout(timeout)
+      resolve(null)
+    }
+  })
+}
+
+// --- SUGERIDAS EN LA PC ---
+
+// Palabras clave para filtrar musica
+const MUSICA_KEYWORDS = ['music', 'song', 'official', 'audio', 'lyrics', 'live', 'concert', 'album', 'remix', 'cover', 'ft', 'feat']
+
+function esMusica(titulo) {
+  const t = (titulo || '').toLowerCase()
+  return MUSICA_KEYWORDS.some(k => t.includes(k))
+}
+
+function esDuplicadoPC(videoId) {
+  return currentQueue.some(t => t.videoId === videoId) ||
+         suggestedTracks.some(t => t.videoId === videoId) ||
+         (currentTrackUrl || '').includes(videoId)
+}
+
+async function buscarSugeridasPC(track, forceRefresh = false) {
+  if (esBuscandoSugeridas) return
+  esBuscandoSugeridas = true
+
+  try {
+    const nuevasSugeridas = []
+    // Buscar por artista
+    const queryArtista = `${track.author} music`
+    const resultados = await buscarEnInvidious(queryArtista)
+    if (resultados) {
+      for (const v of resultados) {
+        if (!esDuplicadoPC(v.videoId) && esMusica(v.title) && nuevasSugeridas.length < 20) {
+          const thumb = (v.videoThumbnails || [])[0]?.url || `https://img.youtube.com/vi/${v.videoId}/mqdefault.jpg`
+          nuevasSugeridas.push({
+            videoId: v.videoId,
+            title: v.title,
+            author: v.author,
+            thumbnailUrl: thumb,
+            url: `https://www.youtube.com/watch?v=${v.videoId}`,
+            duration: v.lengthSeconds || 0,
+          })
+        }
+      }
+    }
+
+    // Si no hay suficientes, buscar por titulo
+    if (nuevasSugeridas.length < 5) {
+      const queryTitulo = forceRefresh ? `Mix ${track.author}` : `${track.title} ${track.author}`
+      const resultados2 = await buscarEnInvidious(queryTitulo)
+      if (resultados2) {
+        for (const v of resultados2) {
+          if (!esDuplicadoPC(v.videoId) && esMusica(v.title) && nuevasSugeridas.length < 20) {
+            const thumb = (v.videoThumbnails || [])[0]?.url || `https://img.youtube.com/vi/${v.videoId}/mqdefault.jpg`
+            nuevasSugeridas.push({
+              videoId: v.videoId,
+              title: v.title,
+              author: v.author,
+              thumbnailUrl: thumb,
+              url: `https://www.youtube.com/watch?v=${v.videoId}`,
+              duration: v.lengthSeconds || 0,
+            })
+          }
+        }
+      }
+    }
+
+    if (forceRefresh) nuevasSugeridas.sort(() => Math.random() - 0.5)
+    suggestedTracks = [...suggestedTracks, ...nuevasSugeridas].slice(0, 30)
+    sendAppStatus()
+    broadcast({ type: 'SUGGESTIONS_UPDATE', suggestedTracks })
+  } catch (e) {
+    console.error(`[SUGERIDAS] Error: ${e.message}`)
+  } finally {
+    esBuscandoSugeridas = false
+  }
+}
+
+ipcMain.handle('BUSCAR_YOUTUBE', async (event, query) => {
+  if (!query || !query.trim()) return { ok: false, resultados: [] }
+  for (let i = 0; i < INVIDIOUS_HOSTS.length; i++) {
+    const resultado = await buscarEnInvidious(query, i)
+    if (resultado && resultado.length > 0) {
+      return { ok: true, resultados: resultado.slice(0, 20) }
+    }
+  }
+  return { ok: false, resultados: [] }
+})
+
+
+// --- CONTROL DESDE LA PC ---
+
+/* Reproducir un track directamente desde la busqueda de la PC */
+ipcMain.on('PC_REPRODUCIR', (event, track) => {
+  if (!track || !track.url) return
+  const yaEnCola = currentQueue.some(t => t.videoId === track.videoId)
+  if (!yaEnCola) {
+    currentQueue.push(track)
+    currentTrackIndex = currentQueue.length - 1
+  } else {
+    currentTrackIndex = currentQueue.findIndex(t => t.videoId === track.videoId)
+  }
+  currentTrackUrl = track.url
+  reproducirEnPC(track.url)
+  broadcast({ type: 'SYNC_QUEUE_FROM_PC', queue: currentQueue })
+  sendAppStatus()
+  enviarColaYSugeridas(null)
+  // Buscar sugeridas basadas en este track
+  if (suggestedTracks.length < 5) buscarSugeridasPC(track)
+})
+
+/* Agregar a la cola desde la PC */
+ipcMain.on('PC_AGREGAR_COLA', (event, track) => {
+  if (!track || !track.url) return
+  const yaEnCola = currentQueue.some(t => t.videoId === track.videoId)
+  if (!yaEnCola) {
+    currentQueue.push(track)
+    broadcast({ type: 'SYNC_QUEUE_FROM_PC', queue: currentQueue })
+    sendAppStatus()
+    enviarColaYSugeridas(null)
+    if (suggestedTracks.length < 3) buscarSugeridasPC(track)
+  }
+})
+
+/* Eliminar de la cola por indice */
+ipcMain.on('PC_ELIMINAR_COLA', (event, idx) => {
+  if (idx >= 0 && idx < currentQueue.length) {
+    currentQueue.splice(idx, 1)
+    if (idx < currentTrackIndex) currentTrackIndex--
+    broadcast({ type: 'SYNC_QUEUE_FROM_PC', queue: currentQueue })
+    sendAppStatus()
+    enviarColaYSugeridas(null)
+  }
+})
+
+/* Limpiar toda la cola */
+ipcMain.on('PC_LIMPIAR_COLA', (event) => {
+  currentQueue = []
+  currentTrackIndex = -1
+  currentTrackUrl = ''
+  
+  if (mainWindow) {
+    mainWindow.webContents.send('MUSIC_PAUSE')
+    mainWindow.webContents.send('MUSIC_STOP')
+  }
+
+  broadcast({ type: 'SYNC_QUEUE_FROM_PC', queue: currentQueue })
+  sendAppStatus()
+  enviarColaYSugeridas(null)
+})
+
+
+/* Ir a la siguiente cancion (PC) */
+ipcMain.on('PC_SIGUIENTE', () => {
+  const nextIndex = currentTrackIndex + 1
+  if (nextIndex < currentQueue.length) {
+    currentTrackIndex = nextIndex
+    const next = currentQueue[nextIndex]
+    currentTrackUrl = next.url
+    if (mainWindow) mainWindow.webContents.send('MUSIC_PLAY', next.url)
+    broadcast({ type: 'MUSIC_PLAY', url: next.url })
+    sendAppStatus()
+  } else {
+    avanzarEnCola()
+  }
+})
+
+/* Ir a la cancion anterior (PC) */
+ipcMain.on('PC_ANTERIOR', () => {
+  const prevIndex = currentTrackIndex - 1
+  if (prevIndex >= 0) {
+    currentTrackIndex = prevIndex
+    const prev = currentQueue[prevIndex]
+    currentTrackUrl = prev.url
+    if (mainWindow) mainWindow.webContents.send('MUSIC_PLAY', prev.url)
+    broadcast({ type: 'MUSIC_PLAY', url: prev.url })
+    sendAppStatus()
+  }
+})
+
+/* Toggle autoplay de sugeridas desde la PC */
+ipcMain.on('PC_TOGGLE_AUTOPLAY', () => {
+  autoplaySugeridaActivo = !autoplaySugeridaActivo
+  sendAppStatus()
+  enviarColaYSugeridas(null)
+})
+
+/* Recargar sugeridas desde la PC */
+ipcMain.on('PC_RECARGAR_SUGERIDAS', () => {
+  if (currentQueue.length > 0) {
+    buscarSugeridasPC(currentQueue[currentTrackIndex] || currentQueue[0])
+  }
+})
+
+// Nuevos ajustes guardados desde la interfaz de usuario de PC
+ipcMain.on('SET_PLAYBACK_SETTINGS_FROM_PC', (event, newSettings) => {
+  playbackSettings = { ...playbackSettings, ...newSettings }
+  autoplaySugeridaActivo = playbackSettings.autoplay !== undefined ? playbackSettings.autoplay : autoplaySugeridaActivo
+  guardarPlaybackSettings()
+  sendAppStatus()
+  // Sincronizar hacia el movil conectado
+  broadcast({
+    type: 'SYNC_ALL_SETTINGS',
+    playbackSettings,
+    autoplaySugeridas: autoplaySugeridaActivo
+  })
+})
+
+/* Cambiar modo de repeticion */
+ipcMain.on('PC_REPETICION', (event, modo) => {
+  playbackSettings.repeatMode = modo || 'none'
+  broadcast({ type: 'SYNC_SETTINGS', repeatMode: playbackSettings.repeatMode, autoplay: playbackSettings.autoplay })
+  sendAppStatus()
+})
+
+/* Toggle de reproduccion: pausa o reanuda */
+ipcMain.on('PC_TOGGLE_PLAY', () => {
+  if (mainWindow) {
+    // La logica de play/pause la maneja el renderer
+    mainWindow.webContents.send('PC_TOGGLE_PLAY')
+  }
 })

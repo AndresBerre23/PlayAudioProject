@@ -1,163 +1,251 @@
-import { useEffect, useState } from 'react'
-// import Versions from './components/Versions' // Removed
+import { useEffect, useState, useCallback } from 'react'
 import Reproductor from './components/Reproductor'
+import VentanaEstadoFlotante from './components/VentanaEstadoFlotante'
+import VentanaAjustesFlotante from './components/VentanaAjustesFlotante'
+import BuscadorYoutube from './components/BuscadorYoutube'
+import BarraReproduccion from './components/BarraReproduccion'
+import PanelCola from './components/PanelCola'
 import logoIcon from './assets/logo_icon.png'
 
 function App() {
   const [ip, setIp] = useState('Obteniendo IP...')
-  const [status, setStatus] = useState('Esperando conexión...')
+  const [status, setStatus] = useState('Esperando conexion...')
   const [musicUrl, setMusicUrl] = useState(null)
   const [isPlaying, setIsPlaying] = useState(false)
   const [volume, setVolume] = useState(50)
 
-  /* Modal State */
+  /* Modal emparejamiento */
   const [showModal, setShowModal] = useState(false)
   const [pairingData, setPairingData] = useState(null)
 
-  /* Modal Dispositivos de Confianza */
+  /* Modal dispositivos de confianza */
   const [showTrustedModal, setShowTrustedModal] = useState(false)
   const [trustedList, setTrustedList] = useState([])
 
-  /* Modo Juego (Optimizacion) */
+  /* Modo optimizado (minimizado) */
   const [isMinimized, setIsMinimized] = useState(false)
 
-  /* Estado General App (Clientes, Cola) */
+  /* Estado general (clientes, cola) */
   const [appStatus, setAppStatus] = useState({ connectedClients: 0, queueSize: 0, queue: [], suggestedTracks: [] })
 
-  /* Video Fondo */
+  /* Video fondo */
   const [videoFondoActivo, setVideoFondoActivo] = useState(false)
   const [currentVideoId, setCurrentVideoId] = useState(null)
 
+  /* Cola local (la que controla la PC directamente) */
+  const [colaLocal, setColaLocal] = useState([])
+
+  /* Progreso actual para la BarraReproduccion */
+  const [progreso, setProgreso] = useState({ currentTime: 0, duration: 0, title: '', thumbnail: '', isPlaying: false })
+
+  /* Modo de repeticion: none | all | single */
+  const [repeticion, setRepeticion] = useState('none')
+
+  /* Seek pedido desde la BarraReproduccion */
+  const [seekTiempo, setSeekTiempo] = useState(null)
+
+  /* Panel de cola visible */
+  const [colaVisible, setColaVisible] = useState(false)
+
+  /* Cola activa: si hay movil conectado usamos la cola del movil, sino la local */
+  const colaActiva = appStatus.connectedClients > 0 ? (appStatus.queue || []) : colaLocal
+
   useEffect(() => {
-    // Arrays de limpieza
     const cleanups = []
 
-    // Escuchar IP
-    if (window.electron && window.electron.onSetIp) {
-       cleanups.push(window.electron.onSetIp((newIp) => {
-         console.log('IP Recibida:', newIp)
-         setIp(newIp)
-       }))
+    if (window.electron?.onSetIp) {
+      cleanups.push(window.electron.onSetIp((newIp) => setIp(newIp)))
     }
 
-    // Escuchar Conexión
-    if (window.electron && window.electron.onClientConnected) {
-      cleanups.push(window.electron.onClientConnected(() => {
-        setStatus('Dispositivo Conectado ✅')
-      }))
+    if (window.electron?.onClientConnected) {
+      cleanups.push(window.electron.onClientConnected(() => setStatus('Dispositivo Conectado')))
     }
-    
-    // Escuchar Petición de Emparejamiento
-    if (window.electron && window.electron.onPairRequest) {
-      cleanups.push(window.electron.onPairRequest((data) => {
-        console.log('Solicitud de emparejamiento:', data)
-        setPairingData(data)
-        setShowModal(true)
+
+    if (window.electron?.onPairRequest) {
+      cleanups.push(window.electron.onPairRequest((data) => { setPairingData(data); setShowModal(true) }))
+    }
+
+    if (window.electron?.onMusicPlay) {
+      cleanups.push(window.electron.onMusicPlay((url) => {
+        setMusicUrl(String(url).trim() + '#t=' + Date.now())
+        setIsPlaying(true)
       }))
     }
 
-    // Escuchar Eventos de Música
-    if (window.electron) {
-      if (window.electron.onMusicPlay) {
-        cleanups.push(window.electron.onMusicPlay((url) => {
-          console.log('Reproduciendo:', url)
-          // Agregar timestamp para forzar re-render en repeat single
-          setMusicUrl(String(url).trim() + '#t=' + Date.now())
-          setIsPlaying(true)
-        }))
-      }
-
-      if (window.electron.onMusicPause) {
-        cleanups.push(window.electron.onMusicPause(() => {
-          console.log('Pausando música')
-          setIsPlaying(false)
-        }))
-      }
-
-      if (window.electron.onSetMusicVolume) {
-        cleanups.push(window.electron.onSetMusicVolume((vol) => {
-          console.log('Volumen:', vol)
-          setVolume(vol)
-        }))
-      }
+    if (window.electron?.onMusicPause) {
+      cleanups.push(window.electron.onMusicPause(() => setIsPlaying(false)))
     }
 
-    // Escuchar Minimizacion (Modo Juego)
-    if (window.electron && window.electron.onAppMinimize) {
-      cleanups.push(window.electron.onAppMinimize(() => {
-        console.log('App minimizada: Activando Modo Juego')
-        setIsMinimized(true)
-      }))
+    if (window.electron?.onSetMusicVolume) {
+      cleanups.push(window.electron.onSetMusicVolume((vol) => setVolume(vol)))
     }
 
-    if (window.electron && window.electron.onAppRestore) {
-      cleanups.push(window.electron.onAppRestore(() => {
-        console.log('App restaurada: Desactivando Modo Juego')
-        setIsMinimized(false)
-      }))
+    if (window.electron?.onAppMinimize) {
+      cleanups.push(window.electron.onAppMinimize(() => setIsMinimized(true)))
     }
 
-    // Escuchar Estado App
-    if (window.electron && window.electron.onAppStatus) {
+    if (window.electron?.onAppRestore) {
+      cleanups.push(window.electron.onAppRestore(() => setIsMinimized(false)))
+    }
+
+    if (window.electron?.onAppStatus) {
       cleanups.push(window.electron.onAppStatus((newStatus) => {
         setAppStatus(newStatus)
+        /* Sincronizar modo repeticion desde el movil */
+        if (newStatus.playbackSettings?.repeatMode) {
+          setRepeticion(newStatus.playbackSettings.repeatMode)
+        }
       }))
     }
 
-    // Escuchar Music Stop (Limpiar reproductor)
-    if (window.electron && window.electron.onMusicStop) {
-      cleanups.push(window.electron.onMusicStop(() => {
-        setMusicUrl(null)
-        setIsPlaying(false)
-      }))
+    if (window.electron?.onMusicStop) {
+      cleanups.push(window.electron.onMusicStop(() => { setMusicUrl(null); setIsPlaying(false) }))
     }
 
-    // Cleanup function
-    return () => {
-      cleanups.forEach(cleanup => cleanup && cleanup())
-    }
-
+    return () => cleanups.forEach(c => c && c())
   }, [])
 
   const handlePairResponse = (accept, trusted = false) => {
-    if (pairingData) {
-      window.electron.pairResponse(pairingData.deviceId, accept, trusted)
-    }
+    if (pairingData) window.electron.pairResponse(pairingData.deviceId, accept, trusted)
     setShowModal(false)
     setPairingData(null)
   }
 
-  // Cargar lista de dispositivos de confianza
   const cargarDispositivosConfianza = async () => {
-    if (window.electron && window.electron.getTrustedDevices) {
+    if (window.electron?.getTrustedDevices) {
       const lista = await window.electron.getTrustedDevices()
       setTrustedList(lista || [])
       setShowTrustedModal(true)
     }
   }
 
-  // Eliminar un dispositivo de la lista
   const eliminarDispositivoConfianza = async (name) => {
-    if (window.electron && window.electron.removeTrustedDevice) {
+    if (window.electron?.removeTrustedDevice) {
       const lista = await window.electron.removeTrustedDevice(name)
       setTrustedList(lista || [])
     }
   }
 
+  /* --- Controles de reproduccion desde la PC --- */
+
+  /* Reproducir un track directamente */
+  const reproducirTrack = useCallback((track) => {
+    /* Si hay movil conectado, enviar al main para que lo distribuya */
+    if (window.electron?.pcReproducir) {
+      window.electron.pcReproducir(track)
+    } else {
+      /* Sin movil: control local */
+      setMusicUrl(track.url + '#t=' + Date.now())
+      setIsPlaying(true)
+      /* Agregar o mover al frente de la cola local */
+      setColaLocal(prev => {
+        const sinDuplicado = prev.filter(t => t.videoId !== track.videoId)
+        return [track, ...sinDuplicado]
+      })
+    }
+  }, [])
+
+  /* Agregar a la cola */
+  const agregarACola = useCallback((track) => {
+    if (window.electron?.pcAgregarCola) {
+      window.electron.pcAgregarCola(track)
+    } else {
+      setColaLocal(prev => {
+        if (prev.find(t => t.videoId === track.videoId)) return prev
+        return [...prev, track]
+      })
+    }
+  }, [])
+
+  /* Eliminar de la cola local */
+  const eliminarDeCola = useCallback((idx) => {
+    if (window.electron?.pcEliminarCola) {
+      window.electron.pcEliminarCola(idx)
+    } else {
+      setColaLocal(prev => prev.filter((_, i) => i !== idx))
+    }
+  }, [])
+
+  /* Limpiar toda la cola local y remota */
+  const limpiarCola = useCallback(() => {
+    if (window.electron?.pcLimpiarCola) {
+      window.electron.pcLimpiarCola()
+    } else {
+      setColaLocal([])
+    }
+  }, [])
+
+  /* Toggle play/pause */
+  const alternarReproduccion = useCallback(() => {
+    if (window.electron?.pcAlternarReproduccion) {
+      window.electron.pcAlternarReproduccion()
+    } else {
+      setIsPlaying(prev => !prev)
+    }
+  }, [])
+
+  /* Skip siguiente */
+  const irASiguiente = useCallback(() => {
+    if (window.electron?.pcSiguiente) {
+      window.electron.pcSiguiente()
+    } else {
+      const cola = colaLocal
+      if (!cola.length) return
+      const urlLimpia = musicUrl?.replace(/#t=\d+$/, '') || ''
+      const idx = cola.findIndex(t => t.url === urlLimpia)
+      const siguiente = cola[idx + 1]
+      if (siguiente) {
+        setMusicUrl(siguiente.url + '#t=' + Date.now())
+        setIsPlaying(true)
+      }
+    }
+  }, [colaLocal, musicUrl])
+
+  /* Skip anterior */
+  const irAAnterior = useCallback(() => {
+    if (window.electron?.pcAnterior) {
+      window.electron.pcAnterior()
+    } else {
+      const cola = colaLocal
+      if (!cola.length) return
+      const urlLimpia = musicUrl?.replace(/#t=\d+$/, '') || ''
+      const idx = cola.findIndex(t => t.url === urlLimpia)
+      const anterior = cola[idx - 1]
+      if (anterior) {
+        setMusicUrl(anterior.url + '#t=' + Date.now())
+        setIsPlaying(true)
+      }
+    }
+  }, [colaLocal, musicUrl])
+
+  /* Ciclar modo de repeticion */
+  const cambiarRepeticion = useCallback(() => {
+    setRepeticion(prev => {
+      const modos = ['none', 'all', 'single']
+      const siguiente = modos[(modos.indexOf(prev) + 1) % modos.length]
+      if (window.electron?.pcAlternarRepeticion) window.electron.pcAlternarRepeticion(siguiente)
+      return siguiente
+    })
+  }, [])
+
+  /* Cancion actual para la BarraReproduccion */
+  const cancionActual = colaActiva.find(t => t.url === musicUrl?.replace(/#t=\d+$/, '')) || colaActiva[0] || null
+
   return (
     <div className={`dashboard-container ${isMinimized ? 'optimized-mode' : ''} ${videoFondoActivo && currentVideoId ? 'video-fondo-activo' : ''}`}>
-      {/* Optimization Hint */}
+      {/* Hint de optimizacion */}
       {!isMinimized && (
         <div className="optimization-hint">
-          Recomendable minimizar para jugar y reducir consumo de recursos 🎮
+          Recomendable minimizar para jugar y reducir consumo de recursos
         </div>
       )}
-      {/* Background & Effects */}
-      <div className="gamer-bg"></div>
-      <div className="decoration-orb orb-1"></div>
-      <div className="decoration-orb orb-2"></div>
 
-      {/* Video Fondo (capa blur global en toda la pantalla) */}
+      {/* Fondo gamer */}
+      <div className="gamer-bg" />
+      <div className="decoration-orb orb-1" />
+      <div className="decoration-orb orb-2" />
+
+      {/* Video fondo */}
       {videoFondoActivo && currentVideoId && (
         <div className="video-fondo-layer">
           <iframe
@@ -169,126 +257,115 @@ function App() {
         </div>
       )}
 
-      {/* Top Bar: Logo & Controls */}
+      {/* Top Bar */}
       <div className="top-bar">
-        <div className="drag-region-overlay"></div>
-        
-        <div className="brand-header">
-           <img src={logoIcon} alt="PlayAudio Logo" className="logo-img-icon" />
-           <div className="brand-text">
-             <span className="brand-name">PlayAudio</span>
-             <span className="brand-subtitle">SYSTEM</span>
-           </div>
+        <div className="drag-region-overlay" />
+
+        <div className="brand-header" style={{ marginBottom: 0, paddingTop: 0 }}>
+          <img src={logoIcon} alt="PlayAudio Logo" className="logo-img-icon" style={{ height: 36 }} />
+          <div className="brand-text">
+            <span className="brand-name" style={{ fontSize: '1.3rem' }}>PlayAudio</span>
+            <span className="brand-subtitle">SYSTEM</span>
+          </div>
         </div>
 
-        <div className="window-controls-area">
+        {/* Centro de la top-bar - espacio para arrastrar */}
+        <div className="top-bar-center" style={{ flex: 1 }} />
+
+        {/* Estado flotante + ajustes + controles de ventana */}
+        <div className="window-controls-area" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <VentanaAjustesFlotante 
+            playbackSettings={{
+              ...appStatus.playbackSettings,
+              autoplay: appStatus.autoplaySugeridas // Usamos la variable de estado principal
+            }}
+          />
+          <VentanaEstadoFlotante
+            ip={ip}
+            status={status}
+            appStatus={appStatus}
+            onCargarConfianza={cargarDispositivosConfianza}
+            onDesconectar={() => {
+              if (window.confirm('Desconectar todos los dispositivos y limpiar cola?')) {
+                window.electron.disconnectDevice()
+              }
+            }}
+          />
           <div className="window-controls">
             <div className="control-btn" onClick={() => window.electron.minimizeApp()} title="Minimizar">
-              <span>&#9472;</span> {/* Guion bajo */}
+              <span>&#9472;</span>
             </div>
             <div className="control-btn close" onClick={() => window.electron.closeApp()} title="Cerrar">
-              <span>&#10005;</span> {/* X */}
+              <span>&#10005;</span>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Main Grid Content */}
-      <div className="main-content">
-        
-        {/* Left Column: Status & Info */}
-        <div className="info-column">
-          <div className="card status-card">
-            <h2 className="card-title">ESTADO DEL SISTEMA</h2>
-            
-            <div className="ip-display">
-              <span className="label">IP DEL SERVIDOR</span>
-              <div className="value">{ip}</div>
-            </div>
-
-            <div className={`connection-status ${status.includes('Conectado') ? 'active' : ''}`}>
-              <div className="status-indicator"></div>
-              <span>{status}</span>
-            </div>
-            
-            <p className="status-hint">
-              {status.includes('Conectado') 
-                ? 'Sistema listo para recibir comandos.' 
-                : 'Escanea el codigo QR o ingresa la IP en tu movil.'}
-            </p>
-
-            <button
-              className="download-app-btn"
-              onClick={() => window.open('https://drive.google.com/drive/folders/1O7bVjr0EmGZsUKWMAd-sUzAo4E-X0dwL?usp=sharing', '_blank')}
-            >
-              <span className="download-icon">&#11015;</span>
-              DESCARGAR APP MOVIL
-            </button>
-
-            <button
-              className="trusted-devices-btn"
-              onClick={cargarDispositivosConfianza}
-            >
-              &#9881; DISPOSITIVOS DE CONFIANZA
-            </button>
-            
-            {/* Boton Desconectar Todo */}
-            {appStatus.connectedClients > 0 && (
-              <button
-                className="disconnect-btn"
-                style={{ marginTop: '10px', width: '100%', padding: '10px', background: 'rgba(255, 59, 48, 0.1)', color: '#ff3b30', border: '1px solid rgba(255, 59, 48, 0.3)', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold' }}
-                onClick={() => {
-                  if(window.confirm('Desconectar todos los dispositivos y limpiar cola?')) {
-                    window.electron.disconnectDevice()
-                  }
-                }}
-              >
-                DESCONECTAR TODO ({appStatus.connectedClients})
-              </button>
-            )}
-          </div>
+      {/* Area principal: buscador + reproductor oculto */}
+      <div className="main-area">
+        <div className="seccion-buscador">
+          <h2 className="seccion-titulo">BUSCAR EN YOUTUBE</h2>
+          <BuscadorYoutube
+            onReproducir={reproducirTrack}
+            onAgregarCola={agregarACola}
+          />
         </div>
-
-        {/* Right Column: Player */}
-        <div className="player-column">
-          <div className="card player-card-container">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
-              <h2 className="card-title" style={{ margin: 0, borderBottom: 'none', paddingBottom: 0 }}>REPRODUCTOR ACTIVO</h2>
-              <button
-                onClick={() => setVideoFondoActivo(!videoFondoActivo)}
-                style={{
-                  padding: '6px 14px',
-                  borderRadius: '20px',
-                  border: `1px solid ${videoFondoActivo ? 'rgba(0, 198, 255, 0.5)' : 'rgba(255, 255, 255, 0.15)'}`,
-                  background: videoFondoActivo ? 'rgba(0, 198, 255, 0.15)' : 'rgba(255, 255, 255, 0.05)',
-                  color: videoFondoActivo ? '#00C6FF' : 'rgba(255, 255, 255, 0.5)',
-                  cursor: 'pointer',
-                  fontSize: '0.7rem',
-                  fontFamily: "'Orbitron', sans-serif",
-                  letterSpacing: '1px',
-                  transition: 'all 0.2s ease'
-                }}
-              >
-                VIDEO FONDO {videoFondoActivo ? 'ON' : 'OFF'}
-              </button>
-            </div>
-            <Reproductor 
-              url={musicUrl}
-              playing={isPlaying}
-              volume={volume}
-              queue={appStatus.queue || []}
-              onVideoIdChange={(id) => setCurrentVideoId(id)}
-              playbackSettings={appStatus.playbackSettings}
-              suggestedTracks={appStatus.suggestedTracks || []}
-            />
-          </div>
-        </div>
-
       </div>
 
-      {/* Versions removed as per user request */}
+      {/* Motor de audio oculto */}
+      <Reproductor
+        url={musicUrl}
+        playing={isPlaying}
+        volume={volume}
+        queue={colaActiva}
+        onVideoIdChange={(id) => setCurrentVideoId(id)}
+        playbackSettings={{ ...appStatus.playbackSettings, repeatMode: repeticion }}
+        suggestedTracks={appStatus.suggestedTracks || []}
+        onProgreso={(datos) => setProgreso(datos)}
+        seekTiempo={seekTiempo}
+      />
 
-      {/* Custom Pairing Modal */}
+      {/* Panel lateral de cola */}
+      <PanelCola
+        cola={colaActiva}
+        sugerencias={appStatus.suggestedTracks || []}
+        urlActual={musicUrl}
+        visible={colaVisible}
+        onCerrar={() => setColaVisible(false)}
+        onReproducir={(track) => {
+          setMusicUrl(track.url + '#t=' + Date.now())
+          setIsPlaying(true)
+        }}
+        onEliminar={eliminarDeCola}
+        onAgregarSugerida={agregarACola}
+        autoplaySugeridas={appStatus.autoplaySugeridas ?? true}
+        onToggleAutoplay={() => window.electron?.pcToggleAutoplay?.()}
+        onRecargarSugeridas={() => window.electron?.pcRecargarSugeridas?.()}
+      />
+
+      {/* Barra de reproduccion fija en el footer */}
+      <BarraReproduccion
+        cancionActual={cancionActual}
+        reproduciendo={progreso.isPlaying || isPlaying}
+        progreso={progreso.currentTime || 0}
+        duracion={progreso.duration || 0}
+        repeticion={repeticion}
+        volumen={volume}
+        onTogglePlay={alternarReproduccion}
+        onSiguiente={irASiguiente}
+        onAnterior={irAAnterior}
+        onCambiarRepeticion={cambiarRepeticion}
+        onCambiarVolumen={(v) => setVolume(v)}
+        onSeeked={(t) => setSeekTiempo(t)}
+        onToggleCola={() => setColaVisible(v => !v)}
+        colaAbierta={colaVisible}
+        cantidadCola={colaActiva.length}
+        videoFondoActivo={videoFondoActivo}
+        onToggleVideoFondo={() => setVideoFondoActivo(v => !v)}
+      />
+
+      {/* Modal de emparejamiento */}
       {showModal && pairingData && (
         <div className="modal-overlay">
           <div className="modal-content gamer-modal">
@@ -303,7 +380,7 @@ function App() {
         </div>
       )}
 
-      {/* Modal Dispositivos de Confianza */}
+      {/* Modal de dispositivos de confianza */}
       {showTrustedModal && (
         <div className="modal-overlay">
           <div className="modal-content gamer-modal trusted-modal">

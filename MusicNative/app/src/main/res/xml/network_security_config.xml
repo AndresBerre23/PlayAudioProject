@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">piped-instances.777.tf</domain>
+        <domain includeSubdomains="true">api.invidious.io</domain>
+        <domain includeSubdomains="true">pipedapi.kavin.rocks</domain>
+        <domain includeSubdomains="true">api.piped.yt</domain>
+        <domain includeSubdomains="true">pipedapi.tokhmi.xyz</domain>
+        <domain includeSubdomains="true">pipedapi.moomoo.me</domain>
+        <domain includeSubdomains="true">pipedapi.drgns.space</domain>
+        <domain includeSubdomains="true">piped-api.lunar.icu</domain>
+        <domain includeSubdomains="true">api-piped.mha.fi</domain>
+        <domain includeSubdomains="true">pipedapi.pbleo.me</domain>
+        <domain includeSubdomains="true">pipedapi.bus-hit.me</domain>
+        <domain includeSubdomains="true">inv.nadeko.net</domain>
+        <domain includeSubdomains="true">invidious.perennialte.ch</domain>
+        <domain includeSubdomains="true">yewtu.be</domain>
+        <domain includeSubdomains="true">iv.ggtyler.dev</domain>
+        <domain includeSubdomains="true">invidious.slipfox.xyz</domain>
+        <domain includeSubdomains="true">invidious.io.lol</domain>
+        <domain includeSubdomains="true">invidious.flokinet.to</domain>
+        <domain includeSubdomains="true">invidious.snopyta.org</domain>
+        <domain includeSubdomains="true">inv.tux.pizza</domain>
+    </domain-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
