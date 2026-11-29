@@ -29,7 +29,6 @@ contextBridge.exposeInMainWorld('electron', {
   pcSiguiente: () => ipcRenderer.send('PC_SIGUIENTE'),
   pcAnterior: () => ipcRenderer.send('PC_ANTERIOR'),
   pcAlternarRepeticion: (modo) => ipcRenderer.send('PC_REPETICION', modo),
-  pcAlternarReproduccion: () => ipcRenderer.send('PC_TOGGLE_PLAY'),
   pcToggleAutoplay: () => ipcRenderer.send('PC_TOGGLE_AUTOPLAY'),
   pcRecargarSugeridas: () => ipcRenderer.send('PC_RECARGAR_SUGERIDAS'),
   setPlaybackSettings: (settings) => ipcRenderer.send('SET_PLAYBACK_SETTINGS_FROM_PC', settings),

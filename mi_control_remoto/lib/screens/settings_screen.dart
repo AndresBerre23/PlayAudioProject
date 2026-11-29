@@ -54,7 +54,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ElevatedButton(
               onPressed: () {
                 Provider.of<AudioProvider>(context, listen: false)
-                    .connect(_ipController.text);
+                    .connectFromInput(_ipController.text);
                 Navigator.pop(context);
               },
               style: ElevatedButton.styleFrom(

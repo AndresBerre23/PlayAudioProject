@@ -26,14 +26,17 @@ function App() {
   const [isMinimized, setIsMinimized] = useState(false)
 
   /* Estado general (clientes, cola) */
-  const [appStatus, setAppStatus] = useState({ connectedClients: 0, queueSize: 0, queue: [], suggestedTracks: [] })
+  const [appStatus, setAppStatus] = useState({
+    connectedClients: 0,
+    queueSize: 0,
+    queue: [],
+    suggestedTracks: [],
+    currentTrackIndex: -1
+  })
 
   /* Video fondo */
   const [videoFondoActivo, setVideoFondoActivo] = useState(false)
   const [currentVideoId, setCurrentVideoId] = useState(null)
-
-  /* Cola local (la que controla la PC directamente) */
-  const [colaLocal, setColaLocal] = useState([])
 
   /* Progreso actual para la BarraReproduccion */
   const [progreso, setProgreso] = useState({ currentTime: 0, duration: 0, title: '', thumbnail: '', isPlaying: false })
@@ -47,8 +50,8 @@ function App() {
   /* Panel de cola visible */
   const [colaVisible, setColaVisible] = useState(false)
 
-  /* Cola activa: si hay movil conectado usamos la cola del movil, sino la local */
-  const colaActiva = appStatus.connectedClients > 0 ? (appStatus.queue || []) : colaLocal
+  /* La cola vive en el proceso main, haya o no un telefono conectado */
+  const colaActiva = appStatus.queue || []
 
   useEffect(() => {
     const cleanups = []
@@ -70,6 +73,13 @@ function App() {
         setMusicUrl(String(url).trim() + '#t=' + Date.now())
         setIsPlaying(true)
       }))
+    }
+
+    /* Con el modo mezcla activo, main envia MUSIC_PLAY_WITH_CROSSFADE en lugar de
+       MUSIC_PLAY. El Reproductor cambia de video por su cuenta; aqui solo se marca
+       que suena (sin tocar musicUrl, que reiniciaria el video). */
+    if (window.electron?.onMusicPlayWithCrossfade) {
+      cleanups.push(window.electron.onMusicPlayWithCrossfade(() => setIsPlaying(true)))
     }
 
     if (window.electron?.onMusicPause) {
@@ -127,96 +137,43 @@ function App() {
   }
 
   /* --- Controles de reproduccion desde la PC --- */
+  /* La cola vive en el proceso main: los controles solo le envian comandos */
 
   /* Reproducir un track directamente */
   const reproducirTrack = useCallback((track) => {
-    /* Si hay movil conectado, enviar al main para que lo distribuya */
-    if (window.electron?.pcReproducir) {
-      window.electron.pcReproducir(track)
-    } else {
-      /* Sin movil: control local */
-      setMusicUrl(track.url + '#t=' + Date.now())
-      setIsPlaying(true)
-      /* Agregar o mover al frente de la cola local */
-      setColaLocal(prev => {
-        const sinDuplicado = prev.filter(t => t.videoId !== track.videoId)
-        return [track, ...sinDuplicado]
-      })
-    }
+    window.electron?.pcReproducir?.(track)
   }, [])
 
   /* Agregar a la cola */
   const agregarACola = useCallback((track) => {
-    if (window.electron?.pcAgregarCola) {
-      window.electron.pcAgregarCola(track)
-    } else {
-      setColaLocal(prev => {
-        if (prev.find(t => t.videoId === track.videoId)) return prev
-        return [...prev, track]
-      })
-    }
+    window.electron?.pcAgregarCola?.(track)
   }, [])
 
-  /* Eliminar de la cola local */
+  /* Eliminar de la cola */
   const eliminarDeCola = useCallback((idx) => {
-    if (window.electron?.pcEliminarCola) {
-      window.electron.pcEliminarCola(idx)
-    } else {
-      setColaLocal(prev => prev.filter((_, i) => i !== idx))
-    }
+    window.electron?.pcEliminarCola?.(idx)
   }, [])
 
-  /* Limpiar toda la cola local y remota */
+  /* Limpiar toda la cola */
   const limpiarCola = useCallback(() => {
-    if (window.electron?.pcLimpiarCola) {
-      window.electron.pcLimpiarCola()
-    } else {
-      setColaLocal([])
-    }
+    window.electron?.pcLimpiarCola?.()
   }, [])
 
-  /* Toggle play/pause */
+  /* Play/pausa: el estado vive aqui y el Reproductor reacciona a `playing`.
+     El telefono se entera por el MUSIC_PROGRESS que envia el Reproductor. */
   const alternarReproduccion = useCallback(() => {
-    if (window.electron?.pcAlternarReproduccion) {
-      window.electron.pcAlternarReproduccion()
-    } else {
-      setIsPlaying(prev => !prev)
-    }
+    setIsPlaying((prev) => !prev)
   }, [])
 
   /* Skip siguiente */
   const irASiguiente = useCallback(() => {
-    if (window.electron?.pcSiguiente) {
-      window.electron.pcSiguiente()
-    } else {
-      const cola = colaLocal
-      if (!cola.length) return
-      const urlLimpia = musicUrl?.replace(/#t=\d+$/, '') || ''
-      const idx = cola.findIndex(t => t.url === urlLimpia)
-      const siguiente = cola[idx + 1]
-      if (siguiente) {
-        setMusicUrl(siguiente.url + '#t=' + Date.now())
-        setIsPlaying(true)
-      }
-    }
-  }, [colaLocal, musicUrl])
+    window.electron?.pcSiguiente?.()
+  }, [])
 
   /* Skip anterior */
   const irAAnterior = useCallback(() => {
-    if (window.electron?.pcAnterior) {
-      window.electron.pcAnterior()
-    } else {
-      const cola = colaLocal
-      if (!cola.length) return
-      const urlLimpia = musicUrl?.replace(/#t=\d+$/, '') || ''
-      const idx = cola.findIndex(t => t.url === urlLimpia)
-      const anterior = cola[idx - 1]
-      if (anterior) {
-        setMusicUrl(anterior.url + '#t=' + Date.now())
-        setIsPlaying(true)
-      }
-    }
-  }, [colaLocal, musicUrl])
+    window.electron?.pcAnterior?.()
+  }, [])
 
   /* Ciclar modo de repeticion */
   const cambiarRepeticion = useCallback(() => {
@@ -228,8 +185,12 @@ function App() {
     })
   }, [])
 
-  /* Cancion actual para la BarraReproduccion */
-  const cancionActual = colaActiva.find(t => t.url === musicUrl?.replace(/#t=\d+$/, '')) || colaActiva[0] || null
+  /* Cancion actual para la BarraReproduccion: la que suena (por videoId) o, si
+     aun no hay video cargado, la que main marca como actual */
+  const cancionActual =
+    colaActiva.find((t) => currentVideoId && t.videoId === currentVideoId) ||
+    colaActiva[appStatus.currentTrackIndex] ||
+    null
 
   return (
     <div className={`dashboard-container ${isMinimized ? 'optimized-mode' : ''} ${videoFondoActivo && currentVideoId ? 'video-fondo-activo' : ''}`}>
@@ -319,10 +280,10 @@ function App() {
         playing={isPlaying}
         volume={volume}
         queue={colaActiva}
-        onVideoIdChange={(id) => setCurrentVideoId(id)}
+        onVideoIdChange={setCurrentVideoId}
         playbackSettings={{ ...appStatus.playbackSettings, repeatMode: repeticion }}
         suggestedTracks={appStatus.suggestedTracks || []}
-        onProgreso={(datos) => setProgreso(datos)}
+        onProgreso={setProgreso}
         seekTiempo={seekTiempo}
       />
 
@@ -333,11 +294,9 @@ function App() {
         urlActual={musicUrl}
         visible={colaVisible}
         onCerrar={() => setColaVisible(false)}
-        onReproducir={(track) => {
-          setMusicUrl(track.url + '#t=' + Date.now())
-          setIsPlaying(true)
-        }}
+        onReproducir={reproducirTrack}
         onEliminar={eliminarDeCola}
+        onLimpiarCola={limpiarCola}
         onAgregarSugerida={agregarACola}
         autoplaySugeridas={appStatus.autoplaySugeridas ?? true}
         onToggleAutoplay={() => window.electron?.pcToggleAutoplay?.()}

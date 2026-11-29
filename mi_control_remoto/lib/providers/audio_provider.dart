@@ -45,6 +45,7 @@ class AudioProvider with ChangeNotifier, WidgetsBindingObserver {
   bool _isMuted = false;
   ConnectionStatus _status = ConnectionStatus.disconnected;
   String _ip = '';
+  int _port = kPcDefaultPort;
 
   List<Device> _foundDevices = [];
   StreamSubscription? _discoverySubscription;
@@ -368,8 +369,9 @@ void didChangeAppLifecycleState(AppLifecycleState state) {
     try {
       final prefs = await SharedPreferences.getInstance();
       final lastIp = prefs.getString('last_ip');
+      final lastPort = prefs.getInt('last_port') ?? kPcDefaultPort;
       if (lastIp != null && lastIp.isNotEmpty) {
-        connect(lastIp);
+        connect(lastIp, port: lastPort);
       }
     } catch (e) {
       debugPrint('Error en auto-connect: $e');
@@ -421,8 +423,24 @@ void didChangeAppLifecycleState(AppLifecycleState state) {
     await connect(device.ip, port: device.port);
   }
 
-  Future<void> connect(String ip, {int port = 8080}) async {
+  /// Conecta a partir de lo que el usuario escribió: "192.168.1.10" o "192.168.1.10:47778".
+  Future<void> connectFromInput(String input) async {
+    final texto = input.trim();
+    if (texto.isEmpty) return;
+    final separador = texto.lastIndexOf(':');
+    if (separador > 0) {
+      final puerto = int.tryParse(texto.substring(separador + 1));
+      if (puerto != null && puerto > 0 && puerto <= 65535) {
+        await connect(texto.substring(0, separador), port: puerto);
+        return;
+      }
+    }
+    await connect(texto);
+  }
+
+  Future<void> connect(String ip, {int port = kPcDefaultPort}) async {
     _ip = ip;
+    _port = port;
     _status = ConnectionStatus.connecting;
     notifyListeners();
 
@@ -438,7 +456,7 @@ void didChangeAppLifecycleState(AppLifecycleState state) {
       _ultimoNombreDispositivo = deviceName;
 
       _socketService.requestPairing(deviceName);
-      saveSettings(ip);
+      saveSettings(ip, port);
 
       Future.delayed(const Duration(milliseconds: 500), () {
         if (_status == ConnectionStatus.waitingForApproval ||
@@ -787,9 +805,17 @@ void solicitarColaYSugeridas() {
       action();
       return;
     }
+    // Socket abierto pero la PC aún no aprobó el emparejamiento: reconectar aquí
+    // cerraría la solicitud pendiente y entraría en bucle. La PC ignora los
+    // comandos sin emparejar y envía su estado al aceptar.
+    if (_socketService.isConnected) return;
+    // Tras una caída, SocketService ya reintenta solo; no reiniciarlo.
+    if (_socketService.isReconnecting) return;
     if (_ip.isNotEmpty && _ip != 'local') {
       try {
-        await connect(_ip);
+        // Usar el mismo puerto de la última conexión: si no, SocketService
+        // reintentaría contra un puerto donde la PC no escucha.
+        await connect(_ip, port: _port);
         await Future.delayed(const Duration(milliseconds: 800));
         if (isConnected) action();
       } catch (e) {
@@ -1777,8 +1803,9 @@ void clearQueue() {
     });
   }
 
-  Future<void> saveSettings(String ip) async {
+  Future<void> saveSettings(String ip, [int port = kPcDefaultPort]) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('last_ip', ip);
+    await prefs.setInt('last_port', port);
   }
 }

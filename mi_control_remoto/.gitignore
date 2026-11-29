@@ -50,3 +50,7 @@ google-services.json
 # Environment Variables
 .env
 .env*
+
+# Salidas de depuracion locales (pueden contener IPs y URLs firmadas)
+android_log.txt
+out*.txt

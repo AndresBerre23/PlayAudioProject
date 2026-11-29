@@ -3,6 +3,9 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+/// Puerto del servidor WebSocket de la app de PC (`mi-app-pc/src/main/index.js`).
+const int kPcDefaultPort = 47778;
+
 class SocketService {
   WebSocketChannel? _channel;
   StreamSubscription? _subscription;
@@ -17,6 +20,9 @@ class SocketService {
   bool _intentionalDisconnect = false;
 
   bool get isConnected => _isConnected;
+
+  /// Hay una reconexión automática en curso tras perder la conexión.
+  bool get isReconnecting => _reconnectTimer?.isActive ?? false;
 
   Future<void> connect(String ip, int port) async {
     // Cancelar cualquier intento de reconexion previo

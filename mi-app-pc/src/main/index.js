@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, protocol, net } from 'electron'
+import { app, BrowserWindow, ipcMain, protocol, net, dialog } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
@@ -215,14 +215,34 @@ function createWindow() {
   return win
 }
 
+// --- INSTANCIA UNICA ---
+// Una segunda instancia chocaria con los puertos 47777/47778: en su lugar se
+// cierra y se trae al frente la ventana de la instancia que ya esta abierta.
+const esInstanciaPrincipal = app.requestSingleInstanceLock()
+if (!esInstanciaPrincipal) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.show()
+      mainWindow.focus()
+    }
+  })
+}
+
 // --- APP READY ---
 app.whenReady().then(() => {
+  if (!esInstanciaPrincipal) return
+
   electronApp.setAppUserModelId('com.electron')
-  
+
   inicializarRutas()
   trustedDevices = cargarDispositivosConfianza()
   cargarPlaybackSettings() // <--- Nueva llamada para cargar configuraciones guardadas
   console.log(`Dispositivos cargados: ${trustedDevices.length}`)
+
+  iniciarServidores()
 
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
@@ -279,49 +299,98 @@ app.on('window-all-closed', () => {
   }
 })
 
-// --- SERVIDORES UDP / WS / IPC ---
+// --- SERVIDORES UDP / WS ---
+// Se crean en iniciarServidores(), solo en la instancia principal de la app,
+// para que una segunda instancia no intente abrir los mismos puertos.
 
-// UDP Discovery
-const udpServer = dgram.createSocket('udp4')
 const DISCOVERY_PORT = 47777
+const WS_PORT = 47778
 
-udpServer.on('error', (err) => {
-  console.error(`Error UDP: ${err.message}`)
-  udpServer.close()
-})
+let udpServer = null
+let wss = null
 
-udpServer.on('message', (msg, rinfo) => {
-  const message = msg.toString()
-  if (message.trim() === 'DISCOVER_PLAYAUDIO_REQUEST') {
-    const response = JSON.stringify({
-      type: 'DISCOVER_RESPONSE',
-      hostname: os.hostname(),
-      ip: getLocalIP(),
-      port: 47778
-    })
-    udpServer.send(response, rinfo.port, rinfo.address, (err) => {
-      if (err) console.error(`Error UDP response: ${err.message}`)
-    })
-  }
-})
+function mostrarErrorDePuerto(funcion, protocolo, puerto, consecuencia, err) {
+  const detalle =
+    err.code === 'EADDRINUSE'
+      ? `El puerto ${protocolo} ${puerto} ya lo esta usando otro programa.`
+      : err.message
+  dialog.showErrorBox(
+    'PlayAudio',
+    `No se pudo iniciar ${funcion} (puerto ${protocolo} ${puerto}).\n\n${detalle}\n\n${consecuencia}`
+  )
+}
 
-udpServer.bind(DISCOVERY_PORT, () => {
-  console.log(`UDP escuchando en ${DISCOVERY_PORT}`)
-})
+function iniciarServidores() {
+  // UDP Discovery
+  udpServer = dgram.createSocket('udp4')
 
-// WebSocket Server
-const wss = new WebSocketServer({ port: 47778 })
+  udpServer.on('error', (err) => {
+    console.error(`Error UDP: ${err.message}`)
+    mostrarErrorDePuerto(
+      'el descubrimiento automatico',
+      'UDP',
+      DISCOVERY_PORT,
+      'El telefono no encontrara la PC solo, pero puedes conectar escribiendo la IP.',
+      err
+    )
+    try {
+      udpServer.close()
+    } catch {
+      /* ya estaba cerrado */
+    }
+  })
+
+  udpServer.on('message', (msg, rinfo) => {
+    const message = msg.toString()
+    if (message.trim() === 'DISCOVER_PLAYAUDIO_REQUEST') {
+      const response = JSON.stringify({
+        type: 'DISCOVER_RESPONSE',
+        hostname: os.hostname(),
+        ip: getLocalIP(),
+        port: WS_PORT
+      })
+      udpServer.send(response, rinfo.port, rinfo.address, (err) => {
+        if (err) console.error(`Error UDP response: ${err.message}`)
+      })
+    }
+  })
+
+  udpServer.bind(DISCOVERY_PORT, () => {
+    console.log(`UDP escuchando en ${DISCOVERY_PORT}`)
+  })
+
+  // WebSocket Server
+  wss = new WebSocketServer({ port: WS_PORT })
+  wss.on('error', (err) => {
+    console.error(`Error WebSocket: ${err.message}`)
+    mostrarErrorDePuerto(
+      'la conexion con el telefono',
+      'TCP',
+      WS_PORT,
+      'El telefono no podra conectarse hasta que se libere el puerto y reinicies PlayAudio.',
+      err
+    )
+  })
+  wss.on('connection', manejarConexion)
+
+  setInterval(sondearVolumen, 1000)
+}
+
+// Solo los sockets emparejados reciben el estado de la PC
+function clientesEmparejados() {
+  if (!wss) return []
+  return [...wss.clients].filter((client) => client.isPaired && client.readyState === 1)
+}
 
 function broadcast(data) {
-  wss.clients.forEach((client) => {
-    if (client.readyState === 1) client.send(JSON.stringify(data))
-  })
+  const payload = JSON.stringify(data)
+  clientesEmparejados().forEach((client) => client.send(payload))
 }
 
 function sendAppStatus() {
   if (mainWindow && !mainWindow.isDestroyed()) {
     const status = {
-      connectedClients: wss.clients.size,
+      connectedClients: clientesEmparejados().length,
       queueSize: currentQueue.length,
       queue: currentQueue,
       suggestedTracks: suggestedTracks,
@@ -335,64 +404,113 @@ function sendAppStatus() {
 
 // Enviar cola y sugeridas al movil conectado (o a un ws especifico)
 function enviarColaYSugeridas(wsCliente) {
-  const payload = JSON.stringify({
+  const mensaje = {
     type: 'QUEUE_AND_SUGGESTIONS_UPDATE',
     queue: currentQueue,
     suggestedTracks: suggestedTracks,
     currentIndex: currentTrackIndex,
-    autoplaySugeridas: autoplaySugeridaActivo,
-  })
+    autoplaySugeridas: autoplaySugeridaActivo
+  }
   if (wsCliente) {
-    if (wsCliente.readyState === 1) wsCliente.send(payload)
+    if (wsCliente.readyState === 1) wsCliente.send(JSON.stringify(mensaje))
   } else {
-    broadcast(JSON.parse(payload))
+    broadcast(mensaje)
+  }
+}
+
+// --- EMPAREJAMIENTO ---
+let pendingPairRequests = new Map()
+
+function quitarSolicitudesPendientes(ws) {
+  for (const [id, pendiente] of pendingPairRequests) {
+    if (pendiente.ws === ws) pendingPairRequests.delete(id)
+  }
+}
+
+// Marca el socket como emparejado y le envia todo el estado actual: los pedidos
+// que el telefono hace mientras espera la aprobacion se ignoran.
+async function aceptarEmparejamiento(ws) {
+  ws.isPaired = true
+  quitarSolicitudesPendientes(ws)
+
+  ws.send(JSON.stringify({ type: 'PAIR_ACCEPTED' }))
+  ws.send(
+    JSON.stringify({
+      type: 'SYNC_ALL_SETTINGS',
+      playbackSettings,
+      autoplaySugeridas: autoplaySugeridaActivo
+    })
+  )
+  enviarColaYSugeridas(ws)
+
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('CLIENT_CONNECTED')
+    mainWindow.webContents.send('SET_IP', getLocalIP())
+    // El renderer responde con un MUSIC_PROGRESS inmediato
+    mainWindow.webContents.send('REQUEST_PROGRESS')
+  }
+  sendAppStatus()
+
+  try {
+    const vol = await loudness.getVolume()
+    const muted = await loudness.getMuted()
+    if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'STATE_CHANGED', volume: vol, muted }))
+  } catch (err) {
+    console.error(`Error obteniendo volumen: ${err.message}`)
+  }
+}
+
+function manejarSolicitudEmparejamiento(ws, data) {
+  // El telefono puede enviar mas de un PAIR_REQUEST por conexion
+  if (ws.isPaired) return
+
+  const deviceName = String(data.deviceName || 'Dispositivo Desconocido')
+  if (trustedDevices.some((d) => d.name === deviceName)) {
+    aceptarEmparejamiento(ws)
+    return
+  }
+
+  // Ya hay una solicitud de este socket esperando respuesta: no abrir otro modal
+  for (const pendiente of pendingPairRequests.values()) {
+    if (pendiente.ws === ws) return
+  }
+
+  const deviceId = Math.random().toString(36).substring(7)
+  pendingPairRequests.set(deviceId, { ws, deviceName })
+  if (mainWindow) {
+    mainWindow.webContents.send('PAIR_REQUEST_UI', { deviceName, deviceId })
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.focus()
   }
 }
 
 // WebSocket Logic
-let pendingPairRequests = new Map()
-
-wss.on('connection', async (ws) => {
+function manejarConexion(ws) {
   ws.isPaired = false
-  sendAppStatus()
 
-  ws.on('close', () => sendAppStatus())
+  // Sin este listener, un frame invalido de cualquier equipo de la red
+  // lanzaria una excepcion no capturada en el proceso main.
+  ws.on('error', (err) => console.error(`[WS] Error en cliente: ${err.message}`))
+
+  ws.on('close', () => {
+    quitarSolicitudesPendientes(ws)
+    sendAppStatus()
+  })
 
   ws.on('message', async (message) => {
     try {
       const msgString = message.toString()
       const data = JSON.parse(msgString)
+      if (!data || typeof data.type !== 'string') return
 
       if (data.type === 'PAIR_REQUEST') {
-        const deviceName = data.deviceName || 'Dispositivo Desconocido'
-        const esConfianza = trustedDevices.some(d => d.name === deviceName)
-        
-        if (esConfianza) {
-          ws.isPaired = true
-          ws.send(JSON.stringify({ type: 'PAIR_ACCEPTED' }))
-          ws.send(JSON.stringify({ 
-            type: 'SYNC_ALL_SETTINGS', 
-            playbackSettings,
-            autoplaySugeridas: autoplaySugeridaActivo 
-          }))
-          if (mainWindow) {
-            mainWindow.webContents.send('CLIENT_CONNECTED')
-            setImmediate(() => {
-              if (mainWindow && !mainWindow.isDestroyed()) {
-                 mainWindow.webContents.send('SET_IP', getLocalIP())
-              }
-            })
-          }
-          return
-        }
+        manejarSolicitudEmparejamiento(ws, data)
+        return
+      }
 
-        const deviceId = Math.random().toString(36).substring(7)
-        pendingPairRequests.set(deviceId, { ws, deviceName })
-        if (mainWindow) {
-          mainWindow.webContents.send('PAIR_REQUEST_UI', { deviceName, deviceId })
-          if (mainWindow.isMinimized()) mainWindow.restore()
-          mainWindow.focus()
-        }
+      // A partir de aqui, solo dispositivos emparejados
+      if (!ws.isPaired) {
+        console.warn(`[WS] ${data.type} ignorado: el dispositivo no esta emparejado`)
         return
       }
 
@@ -554,20 +672,13 @@ wss.on('connection', async (ws) => {
       console.error(`WS Message Error: ${e.message}`)
     }
   })
-  
-  try {
-    const vol = await loudness.getVolume()
-    const muted = await loudness.getMuted()
-    ws.send(JSON.stringify({ type: 'STATE_CHANGED', volume: vol, muted: muted }))
-  } catch (err) {
-    console.error(`Error obteniendo volumen: ${err.message}`)
-  }
-})
+}
 
-// Polling Volumen
+// Polling Volumen: solo con telefonos emparejados, que son los unicos que lo usan
 let lastVolume = 0
 let lastMuted = false
-setInterval(async () => {
+async function sondearVolumen() {
+  if (clientesEmparejados().length === 0) return
   try {
     const vol = await loudness.getVolume()
     const muted = await loudness.getMuted()
@@ -576,8 +687,10 @@ setInterval(async () => {
       lastMuted = muted
       broadcast({ type: 'STATE_CHANGED', volume: vol, muted: muted })
     }
-  } catch {}
-}, 1000)
+  } catch {
+    /* loudness puede fallar puntualmente; se reintenta en el siguiente ciclo */
+  }
+}
 
 // --- IPC HANDLERS ---
 
@@ -587,7 +700,7 @@ ipcMain.on('DISCONNECT_DEVICE', () => {
     mainWindow.webContents.send('MUSIC_STOP')
   }
   currentQueue = [] 
-  wss.clients.forEach((client) => {
+  wss?.clients.forEach((client) => {
     if (client.readyState === 1) {
       client.send(JSON.stringify({ type: 'FORCE_DISCONNECT' }))
       client.close()
@@ -601,13 +714,6 @@ ipcMain.on('PAIR_RESPONSE', (event, { deviceId, accepted, trusted }) => {
   const pending = pendingPairRequests.get(deviceId)
   if (pending && pending.ws && pending.ws.readyState === 1) {
     if (accepted) {
-      pending.ws.isPaired = true
-      pending.ws.send(JSON.stringify({ type: 'PAIR_ACCEPTED' }))
-      pending.ws.send(JSON.stringify({ 
-        type: 'SYNC_ALL_SETTINGS', 
-        playbackSettings,
-        autoplaySugeridas: autoplaySugeridaActivo 
-      }))
       if (trusted) {
         const yaExiste = trustedDevices.some(d => d.name === pending.deviceName)
         if (!yaExiste) {
@@ -615,7 +721,7 @@ ipcMain.on('PAIR_RESPONSE', (event, { deviceId, accepted, trusted }) => {
           guardarDispositivosConfianza(trustedDevices)
         }
       }
-      if (mainWindow) mainWindow.webContents.send('CLIENT_CONNECTED')
+      aceptarEmparejamiento(pending.ws)
     } else {
       pending.ws.send(JSON.stringify({ type: 'PAIR_REJECTED' }))
       pending.ws.close()
@@ -997,12 +1103,4 @@ ipcMain.on('PC_REPETICION', (event, modo) => {
   playbackSettings.repeatMode = modo || 'none'
   broadcast({ type: 'SYNC_SETTINGS', repeatMode: playbackSettings.repeatMode, autoplay: playbackSettings.autoplay })
   sendAppStatus()
-})
-
-/* Toggle de reproduccion: pausa o reanuda */
-ipcMain.on('PC_TOGGLE_PLAY', () => {
-  if (mainWindow) {
-    // La logica de play/pause la maneja el renderer
-    mainWindow.webContents.send('PC_TOGGLE_PLAY')
-  }
 })

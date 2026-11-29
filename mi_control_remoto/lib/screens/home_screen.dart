@@ -368,11 +368,11 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                 ),
                 contentPadding: const EdgeInsets.symmetric(vertical: 20),
               ),
-              onSubmitted: (value) => provider.connect(value),
+              onSubmitted: (value) => provider.connectFromInput(value),
             ),
             const SizedBox(height: 10),
             _ScaleButton(
-              onTap: () => provider.connect(_ipController.text),
+              onTap: () => provider.connectFromInput(_ipController.text),
               child: Container(
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 decoration: BoxDecoration(

@@ -7,110 +7,163 @@ import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 import '../models/track_info.dart';
 
 // ---------------------------------------------------------------------------
-// UNCRASHABLE DART PROXY SOURCE (THE BULLETPROOF FIX)
+// FUENTE DE AUDIO DE YOUTUBE CON REINTENTOS LIMITADOS
 // ---------------------------------------------------------------------------
-// Este proxy aísla la comunicación con YouTube. Su verdadero poder reside en que
-// asegura entregar a just_audio EXACTAMENTE los bytes que promete en Content-Length.
-// Si YouTube o la red fallan y cortan la solicitud de medios a la mitad, en lugar 
-// de dejar que la conexión muera y cierre anticipadamente el stream 
-// (lo que provoca un Unhandled Exception en just_audio y mata Flutter),
-// este proxy vuelve a pedir silenciosamente desde el bit donde se quedó y continúa,
-// hasta completar el 100% de la cuota de la solicitud original.
+// just_audio pide rangos de bytes a esta fuente. Si la conexión con googlevideo
+// se corta a mitad de un rango, se vuelve a pedir desde el byte donde quedó,
+// para entregar exactamente los bytes prometidos en Content-Length.
+//
+// Los reintentos tienen límite: tras [_maxFallosSeguidos] intentos seguidos sin
+// avanzar, el stream termina con error y just_audio lo informa como fallo de
+// reproducción, en lugar de reintentar para siempre (gasto de batería y
+// bloqueos 429 de YouTube).
 class UncrashableYtStreamAudioSource extends StreamAudioSource {
   final String videoId;
   final YoutubeExplode yt;
 
-  UncrashableYtStreamAudioSource(this.videoId, this.yt) : super(tag: 'UncrashableYtStream_$videoId');
+  static const String _userAgent =
+      'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip';
+  static const int _maxFallosSeguidos = 5;
+  static const int _maxRedirecciones = 5;
+
+  // Se reutiliza entre peticiones de rango (cada seek es una petición nueva)
+  // para no pedirle el manifest a YouTube una y otra vez.
+  Future<AudioOnlyStreamInfo>? _streamInfo;
+  int? _itagElegido;
+
+  UncrashableYtStreamAudioSource(this.videoId, this.yt)
+      : super(tag: 'UncrashableYtStream_$videoId');
 
   @override
   Future<StreamAudioResponse> request([int? start, int? end]) async {
-    final manifest = await yt.videos.streamsClient.getManifest(videoId);
-    final streamInfo = manifest.audioOnly
-        .where((s) => s.container.name == 'mp4')
-        .sortByBitrate()
-        .first;
-
-    final startByte = start ?? 0;
-    final totalBytes = streamInfo.size.totalBytes;
-    final endByte = end ?? (totalBytes - 1);
+    final info = await _obtenerStreamInfo();
+    final totalBytes = info.size.totalBytes;
+    final inicio = (start ?? 0).clamp(0, totalBytes);
+    // just_audio pasa [end] como posición EXCLUSIVA.
+    final finExclusivo = (end ?? totalBytes).clamp(inicio, totalBytes);
 
     return StreamAudioResponse(
       sourceLength: totalBytes,
-      contentLength: endByte - startByte + 1,
-      offset: startByte,
-      stream: _resilientStream(startByte, endByte),
+      contentLength: finExclusivo - inicio,
+      offset: inicio,
+      stream: _resilientStream(inicio, finExclusivo - 1),
       contentType: 'audio/mp4',
     );
   }
 
-  // Generador mágico: JAMÁS TERMINA hasta que haya entregado a ExoPlayer el último byte prometido.
-  Stream<List<int>> _resilientStream(int start, int end) async* {
-    int currentStart = start;
-    Uri? currentUrl;
-    int errorCount = 0; // Previene el bucle infinito que causó el Error 429
-    
-    while (currentStart <= end) {
+  Future<AudioOnlyStreamInfo> _obtenerStreamInfo() =>
+      _streamInfo ??= _cargarStreamInfo();
+
+  Future<AudioOnlyStreamInfo> _cargarStreamInfo() async {
+    try {
+      final manifest = await yt.videos.streamsClient.getManifest(videoId);
+      final mp4 =
+          manifest.audioOnly.where((s) => s.container.name == 'mp4').toList();
+      if (mp4.isEmpty) {
+        throw Exception('El video $videoId no tiene audio mp4');
+      }
+      // Preferir la pista original: en videos con doblaje automático hay varias
+      // pistas de audio y la de más bitrate puede ser de otro idioma.
+      final originales = mp4
+          .where((s) => s.audioTrack == null || s.audioTrack!.audioIsDefault)
+          .toList();
+      final candidatos = originales.isNotEmpty ? originales : mp4;
+      // Al renovar la URL (tras un 403) mantener el mismo formato, porque el
+      // tamaño total ya se le informó a just_audio.
+      final mismoFormato = candidatos.where((s) => s.tag == _itagElegido);
+      final elegido = mismoFormato.isNotEmpty
+          ? mismoFormato.first
+          : candidatos.sortByBitrate().first;
+      _itagElegido = elegido.tag;
+      return elegido;
+    } catch (_) {
+      _streamInfo = null; // permitir pedirlo de nuevo en el próximo intento
+      rethrow;
+    }
+  }
+
+  Stream<List<int>> _resilientStream(int inicio, int finInclusivo) async* {
+    var actual = inicio;
+    var fallosSeguidos = 0;
+
+    while (actual <= finInclusivo) {
+      final antes = actual;
       final client = io.HttpClient();
+      Object? fallo;
       try {
-        if (currentUrl == null) {
-            final manifest = await yt.videos.streamsClient.getManifest(videoId);
-            final streamInfo = manifest.audioOnly
-                .where((s) => s.container.name == 'mp4')
-                .sortByBitrate()
-                .first;
-            currentUrl = streamInfo.url;
-        }
-        
-        // CRÍTICO: Resolvemos las redirecciones manualmente. dart:io borra el User-Agent al seguir un HTTP 302,
-        // lo que estaba generando un 403, que a su vez refrescaba el manifest en un loop infinito (rate limit).
-        var request = await client.getUrl(currentUrl);
-        request.followRedirects = false; 
-        request.headers.add('Range', 'bytes=$currentStart-$end');
-        request.headers.add('User-Agent', 'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip');
+        final info = await _obtenerStreamInfo();
+        final response =
+            await _pedirRango(client, info.url, actual, finInclusivo);
+        final status = response.statusCode;
 
-        var response = await request.close();
-
-        // Seguir los HTTP 302 hasta el destino final arrastrando las cabeceras personalizadas.
-        int redirects = 0;
-        while (response.isRedirect && redirects < 5) {
-          final location = response.headers.value('location');
-          if (location != null) {
-             currentUrl = Uri.parse(location);
-             request = await client.getUrl(currentUrl);
-             request.followRedirects = false;
-             request.headers.add('Range', 'bytes=$currentStart-$end');
-             request.headers.add('User-Agent', 'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip');
-             response = await request.close();
-             redirects++;
-          } else {
-             break;
-          }
+        if (status == 416) {
+          // El rango pedido ya está fuera del archivo: no quedan bytes.
+          await response.drain<void>();
+          break;
         }
-        
-        // Si fallamos por firma (403), descartamos la URL. Pero controlando los errores para no quemar la IP de la API.
-        if (response.statusCode == 403 || response.statusCode == 404) {
-             currentUrl = null;
-             client.close(force: true);
-             errorCount++;
-             if (errorCount > 3) throw Exception("Max retries reached for 403. Try again in 2 minutes.");
-             await Future.delayed(const Duration(seconds: 3));
-             continue;
-        } else if (response.statusCode >= 400 && response.statusCode != 416) {
-             throw Exception("HTTP ${response.statusCode}");
+        if (status == 403 || status == 404) {
+          // URL caducada o firma inválida: pedir un manifest nuevo.
+          await response.drain<void>();
+          _streamInfo = null;
+          throw io.HttpException('HTTP $status');
+        }
+        if (status != 206 && !(status == 200 && actual == 0)) {
+          // Un 200 a mitad del archivo traería los bytes desde el principio.
+          await response.drain<void>();
+          throw io.HttpException('HTTP $status');
         }
 
-        errorCount = 0; // Éxito, reestablecemos el firewall
         await for (final chunk in response) {
+          final restantes = finInclusivo - actual + 1;
+          if (chunk.length >= restantes) {
+            yield chunk.length == restantes ? chunk : chunk.sublist(0, restantes);
+            actual += restantes;
+            break;
+          }
           yield chunk;
-          currentStart += chunk.length;
+          actual += chunk.length;
         }
-        
+        if (actual == antes) fallo = 'respuesta vacía';
       } catch (e) {
-        debugPrint('[UncrashableYtStream] Network drop: $e. Reconnecting at byte $currentStart...');
-        await Future.delayed(const Duration(milliseconds: 2000));
+        fallo = e;
       } finally {
         client.close(force: true);
       }
+
+      if (actual > antes) fallosSeguidos = 0;
+      if (fallo != null && actual <= finInclusivo) {
+        fallosSeguidos++;
+        if (fallosSeguidos >= _maxFallosSeguidos) {
+          debugPrint('[YtStream] $videoId: $fallosSeguidos fallos seguidos en '
+              'el byte $actual ($fallo). Se abandona.');
+          throw Exception('No se pudo descargar el audio de $videoId: $fallo');
+        }
+        final espera = Duration(seconds: 1 << (fallosSeguidos - 1)); // 1, 2, 4, 8 s
+        debugPrint('[YtStream] $videoId: fallo en el byte $actual ($fallo). '
+            'Reintento $fallosSeguidos de ${_maxFallosSeguidos - 1} '
+            'en ${espera.inSeconds} s');
+        await Future<void>.delayed(espera);
+      }
+    }
+  }
+
+  // Redirecciones a mano: dart:io pierde el User-Agent al seguir un 302 y
+  // googlevideo responde 403 sin él.
+  Future<io.HttpClientResponse> _pedirRango(
+      io.HttpClient client, Uri url, int desde, int hasta) async {
+    var destino = url;
+    for (var i = 0;; i++) {
+      final request = await client.getUrl(destino);
+      request.followRedirects = false;
+      request.headers.set(io.HttpHeaders.rangeHeader, 'bytes=$desde-$hasta');
+      request.headers.set(io.HttpHeaders.userAgentHeader, _userAgent);
+      final response = await request.close();
+      final location = response.headers.value(io.HttpHeaders.locationHeader);
+      if (!response.isRedirect || location == null || i >= _maxRedirecciones) {
+        return response;
+      }
+      await response.drain<void>();
+      destino = destino.resolve(location);
     }
   }
 }

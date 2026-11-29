@@ -28,6 +28,11 @@ function Reproductor({ url, playing, volume, queue, onVideoIdChange, playbackSet
   const skipSilenceRef = useRef(false)
   const inicioSaltadoRef = useRef(false)
   const seekTiempoRef = useRef(null)
+  /* Ultimo valor de `playing` y de las funciones de sondeo, para que el efecto de
+     play/pausa dependa solo de `playing` (ver efecto "Play / Pause") */
+  const playingRef = useRef(playing)
+  const iniciarPollingRef = useRef(null)
+  const detenerPollingRef = useRef(null)
 
   useEffect(() => {
     if (playbackSettings) {
@@ -175,8 +180,19 @@ function Reproductor({ url, playing, volume, queue, onVideoIdChange, playbackSet
       esAutoCrossfadeRef.current = false
       if (window.electron && window.electron.sendMusicEnded) window.electron.sendMusicEnded()
     }
-    iniciarPolling()
-  }, [iniciarPolling])
+    /* Durante el crossfade el efecto de play/pausa no actua: aplicar ahora lo que
+       se haya pedido mientras duraba */
+    if (playingRef.current) {
+      iniciarPolling()
+    } else {
+      try {
+        if (pNuevo) pNuevo.pauseVideo()
+      } catch {
+        /* el reproductor de YouTube todavia no esta listo */
+      }
+      detenerPolling()
+    }
+  }, [iniciarPolling, detenerPolling])
 
   const ejecutarCrossfade = useCallback((volObjetivo, duracionMs) => {
     cancelarCrossfade()
@@ -413,13 +429,25 @@ function Reproductor({ url, playing, volume, queue, onVideoIdChange, playbackSet
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  /* Play / Pause */
+  /* Mantener las referencias al dia (se declara antes del efecto de play/pausa
+     para que en el mismo render se actualicen primero) */
+  useEffect(() => {
+    playingRef.current = playing
+    iniciarPollingRef.current = iniciarPolling
+    detenerPollingRef.current = detenerPolling
+  })
+
+  /* Play / Pause: solo cuando cambia `playing`. Antes tambien dependia de
+     iniciarPolling, que cambia con cada render del padre y con cada cambio de
+     cola, asi que el efecto volvia a pausar o reanudar el video sin que nadie lo
+     pidiera (BUG-38) */
   useEffect(() => {
     const p = getPlayerActivo()
     if (!p || !p.playVideo || crossfadeActivoRef.current) return
-    if (playing) { p.playVideo(); iniciarPolling() }
-    else { p.pauseVideo(); detenerPolling() }
-  }, [playing, iniciarPolling, detenerPolling])
+    if (playing) { p.playVideo(); iniciarPollingRef.current?.() }
+    else { p.pauseVideo(); detenerPollingRef.current?.() }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playing])
 
   /* Volumen */
   useEffect(() => {
