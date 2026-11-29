@@ -13,6 +13,133 @@ Formato sugerido:
 
 ---
 
+## 2026-11-29 · Fase 4: splash animado (FEAT-05)
+
+### Branding (carpeta nueva `branding/splash/`)
+- Animación con HyperFrames (`index.html`, HTML + GSAP, 1080×1080, 2,9 s): el logo se carga, pulsa con ondas y chispas, recibe un barrido de luz, sube, y un ecualizador se aplasta en una línea de luz de la que sale «PLAYAUDIO» letra a letra con el lema «TU MÚSICA · TU JUEGO». Fuentes de la app (Orbitron, Rajdhani) y GSAP en local, para que el render no dependa de internet.
+- `render.mjs`: renderiza con FFmpeg instalado por npm (`ffmpeg-static`, `ffprobe-static`), sin instalar nada en Windows. `npm run render` deja `mi_control_remoto/assets/splash/splash.mp4` (H.264, 60 fps, 538 KB).
+- `generar_assets.py`: logo cuadrado para el splash nativo (1152 px, logo al 52 %, dentro del círculo de Android 12) y para los iconos de la app.
+- Telemetría de HyperFrames desactivada.
+
+### Móvil
+- `lib/widgets/splash_animado.dart`: capa encima de toda la app mientras arranca debajo. En cuanto Flutter pinta, muestra una **portada** (la misma imagen del splash nativo, en un cuadro de 288 dp en el mismo sitio) y quita el splash nativo; el video, cuyo primer fotograma es esa imagen, empieza debajo y la portada se retira a los 90 ms. Los bordes del video se funden con el fondo (el color decodificado varía un punto). Al final se funde con un leve acercamiento. Tocar lo salta; si el video no carga en 5 s, se quita igual. No pide el foco de audio (`mixWithOthers`), así no pausa la música de otras apps.
+- `main.dart`: `FlutterNativeSplash.preserve` y precarga del video (`VideoSplash.precargar()`) al principio, en paralelo con el servicio de audio. Dependencia nueva `video_player`; `flutter_native_splash` pasa a `dependencies` (se usa en tiempo de ejecución).
+- `MainActivity.kt`: en Android 12+ el splash nativo se quita sin el fundido del sistema (`setOnExitAnimationListener { it.remove() }`); ese fundido oscurecía la pantalla unos 300 ms a mitad del cambio.
+- Splash nativo e iconos regenerados con el logo cuadrado (antes el logo de 618×430 salía recortado o pequeño).
+
+### Verificación
+- Fotogramas de la animación revisados con `hyperframes snapshot`; `hyperframes lint` sin errores. El fondo decodificado del MP4 es (16, 15, 24) frente a (15, 15, 26).
+- Teléfono (Honor, Android 16), grabando la pantalla en el arranque en frío y midiendo fotograma a fotograma:
+  - Primera versión: el fundido del sistema al quitar el splash nativo dejaba la pantalla casi negra ~300 ms, y el video ya había empezado sin verse. Se corrigió con la portada y quitando ese fundido.
+  - Versión final: el brillo de la pantalla no cambia en todo el paso del splash nativo al animado, y el logo queda en la misma posición con 1 px de diferencia. La animación se ve completa y termina fundiéndose en la pantalla de inicio.
+  - Tiempos (versión profile, como la final): Flutter pinta a los 2,0 s del toque (1,3 s son el arranque de Android y del motor de Flutter); el video ya está cargado para entonces. En la versión debug el logo quieto dura ~5 s, por la compilación JIT.
+- `flutter analyze` sin problemas nuevos. En el teléfono quedó instalada la versión profile.
+- Sin commit (los hace el usuario).
+
+---
+
+## 2026-11-29 · Fase 3: control mientras juegas
+
+### PC
+- [FEAT-03] Módulo nuevo `src/main/controles_sistema.js`: icono en la bandeja (clic = mostrar; menú con reproducir/pausar, siguiente, anterior, mostrar y salir; el tooltip muestra la canción) y atajos globales que funcionan dentro del juego: **Ctrl+Alt+P** reproducir/pausar, Ctrl+Alt+→/← siguiente/anterior, Ctrl+Alt+↑/↓ volumen. Las teclas multimedia del teclado son opcionales (ajuste «Teclas multimedia», apagado por defecto porque se las quita a otras apps).
+- [FEAT-03] La X oculta la ventana en la bandeja y la música sigue (`backgroundThrottling: false`). Ajuste «Iniciar con Windows» (solo en la app instalada; arranca oculta con `--oculta`).
+- [FEAT-01] Maneja `TRANSFER_SESSION`: reemplaza la cola y empieza en el segundo indicado sin crossfade (`Reproductor.jsx`: `start`/`startSeconds`).
+
+### Móvil
+- [FEAT-02] En modo remoto, la notificación y la pantalla de bloqueo muestran lo que suena en la PC y sus botones (play, pausa, siguiente, anterior, posición) la controlan (`YoutubeAudioHandler`: `mostrarEstadoPc`, `setRemoteCallback`, `salirModoRemoto`). El servicio solo arranca con la app abierta (regla de Android 16); cerrar la app desde recientes quita la notificación sin pausar la PC.
+- [FEAT-01] Botón «Enviar a la PC» (icono de PC) en el reproductor local: conecta con la última PC, espera `PAIR_ACCEPTED`, envía la cola desde la canción actual con la posición y el teléfono deja de sonar. Si la PC no acepta en 25 s, todo sigue en el teléfono. Botón «Traer al teléfono» (icono de teléfono) en el reproductor remoto: pausa la PC, pasa a local y sigue en el mismo segundo.
+- [MEJ-14] Descartado por ahora (ver PENDIENTES).
+
+### Verificación
+- PC con un teléfono simulado: con la ventana oculta sigue sonando (19 s → 29 s); Ctrl+Alt+P pausa y reanuda; `TRANSFER_SESSION` con `position: 60` empieza la canción nueva en el segundo 60.
+- **Encontrado al probar:** `Ctrl+Alt+Space` (el atajo original) ya lo tenía otra app en esta PC y no se registraba; se cambió a Ctrl+Alt+P. Si algún atajo falla, la consola de la PC lo dice (`[Atajos] No se pudieron registrar`).
+- Teléfono (Honor, Android 16): pausa, play y siguiente desde la sesión multimedia de Android controlan la PC, y la notificación cambia de canción al terminar el crossfade. «Traer al teléfono»: la PC se pausa en 0:55 y el teléfono sigue desde 0:55.
+- **Sin probar en el teléfono:** «Enviar a la PC» (la parte de la PC sí está probada); el menú de la bandeja con clics reales; «Iniciar con Windows» (requiere la app instalada).
+- Nota: la prueba dejó en «Reproducidas recientemente» del teléfono una entrada sin portada titulada `dQw4w9WgXcQ` (venía de la cola de prueba).
+- Sin commit (los hace el usuario).
+
+---
+
+## 2026-11-29 · Fase 2 (cont.): estado único, versión de protocolo y QR
+
+### PC
+- [MEJ-18, parcial] `STATE_SNAPSHOT` con revisión reemplaza los cuatro mensajes de estado; todos los cambios de cola, sugeridas y ajustes pasan por él. Falta mover `isPlaying`/posición a main.
+- [MEJ-19] `MUSIC_PROGRESS` con `videoId`, `author` y `currentIndex`. [MEJ-23] `PROTOCOL_VERSION = 2`.
+- [FEAT-04] QR en el panel ESTADO (dependencia nueva `qrcode`) con código de un solo uso; token por dispositivo de confianza (los tokens no se envían al renderer).
+- [BUG-30] Ya no se envían `SYNC_SETTINGS`, `SUGGESTIONS_UPDATE` ni `MUSIC_PLAY` sueltos al teléfono.
+
+### Móvil
+- Maneja `STATE_SNAPSHOT` (descarta revisiones viejas) con funciones comunes para cola, sugeridas y ajustes; sigue aceptando los mensajes antiguos.
+- [MEJ-23] Envía `protocolVersion` y avisa si la PC es antigua. [BUG-14] Solo navega a la pantalla de música en el primer emparejamiento de la sesión.
+- [FEAT-04] Pantalla «Escanear QR de la PC» (`escanear_qr_screen.dart`, dependencia nueva `mobile_scanner` **6.0.0**: la 7.x exige compileSdk 36 y un AGP más nuevo). `minSdk` sube de 21 a 23. Guarda el token que da la PC.
+
+### Verificación
+- PC con depurador y teléfonos simulados: con el código del QR entra al instante y recibe token, versión 2 y `STATE_SNAPSHOT`; con su token reconecta sin aviso; con token falso no entra; el código usado no sirve otra vez y se renueva; el panel dibuja el QR. Lint sin errores nuevos, build correcto. Lista de confianza restaurada.
+- Teléfono: compila, el botón nuevo aparece y el escáner abre la cámara.
+- **Sin probar:** escanear el QR real con el teléfono (hay que apuntar la cámara a la pantalla de la PC) y el aviso de versión antigua.
+- Sin commit (los hace el usuario).
+
+---
+
+## 2026-11-29 · Fase 2: sincronización teléfono ↔ PC
+
+### PC
+- [BUG-41] Solo cuentan los eventos del reproductor activo: tras un crossfade ya no se informa "pausado".
+- [BUG-08] El marcador para forzar recarga es `#n=` (no se confunde con el segundo de inicio `#t=`).
+- [BUG-19] Un video con error se quita y se sigue con el siguiente (respetando sugeridas; con "repetir una" no se reintenta el fallido).
+- [BUG-11] `normalizarRepeticion`: `off`→`none`, `list`→`all`, también al cargar los ajustes guardados.
+- [BUG-24, BUG-25] Autoplay y repetición se guardan; la repetición llega al teléfono con `SYNC_ALL_SETTINGS`.
+- [MEJ-22] Nuevos `MUSIC_NEXT`, `MUSIC_PREVIOUS`, `MUSIC_RESUME` (con listener `onMusicResume` en el preload). `PC_SIGUIENTE`/`PC_ANTERIOR` usan las mismas funciones y respetan el crossfade.
+- [BUG-10] Confianza por `deviceId`; las entradas antiguas por nombre solo valen para apps que no envían id.
+- [BUG-30, parcial] `avanzarEnCola` ya no envía `MUSIC_PLAY` al teléfono.
+
+### Móvil
+- [BUG-10] `deviceId` aleatorio persistente y el modelo del teléfono como nombre (`modeloDispositivo` en `MainActivity.kt`); un solo `PAIR_REQUEST` por conexión.
+- [BUG-12] Al conectar ya no envía sus ajustes: la PC es la fuente de verdad.
+- [BUG-11] Envía la repetición como `none`/`all`/`single`. [BUG-13] Duración en segundos. [BUG-18] Agregar una playlist en remoto usa `ADD_TO_QUEUE`. [BUG-37] Ajuste del índice al reordenar. [BUG-29] El descubrimiento usa la IP de origen del paquete.
+- [MEJ-22] En remoto, siguiente/anterior/reanudar envían los comandos nuevos.
+
+### Verificación
+- PC (app en ejecución + teléfonos simulados): un teléfono con el mismo nombre y otro id no entra solo; el de confianza entra aunque cambie de nombre; pausa → reanudar continúa en el mismo segundo; siguiente y anterior con crossfade terminan "sonando"; `list` se guarda como `all`. Lint sin errores nuevos, build correcto. Lista de confianza y ajustes restaurados.
+- Teléfono real: con su `deviceId` en la lista de confianza se emparejó solo y mostró el volumen de la PC.
+- **Sin probar:** siguiente/anterior/reanudar desde la UI del teléfono, reordenar, agregar playlist, error de video real, descubrimiento con VPN.
+- **Ojo al compilar el teléfono:** `flutter build apk` vuelve a reutilizar el kernel viejo tras cada cambio. Antes de compilar: borrar `.dart_tool/flutter_build` y `build/app/intermediates/flutter`.
+- Pendiente de la fase: MEJ-18 (estado único `STATE_SNAPSHOT`), MEJ-23 (versión de protocolo), FEAT-04 (QR + token).
+- Sin commit (los hace el usuario).
+
+---
+
+## 2026-11-29 · Fase 1: motor de audio WebView en el teléfono
+
+### Móvil
+- [MEJ-01, BUG-39] Nuevo motor del modo local: reproductor oficial de YouTube en un WebView persistente (`motor_youtube.dart`, capa en la raíz de la app) controlado por `YoutubeAudioHandler` (`audio_service`). Se eliminaron `audio_player_handler.dart`, `just_audio` y `just_audio_background`.
+- [BUG-02, BUG-04, BUG-16] Un solo motor: sin cambio de motor al minimizar ni "preparación silenciosa". El provider refleja `playbackState` y el progreso del handler.
+- [BUG-03] Play/pausa y anterior/siguiente del reproductor global pasan por el provider.
+- [BUG-17] El modo mezcla no aplica al modo local; al terminar una canción se avanza (o se pausa si no hay más).
+- [BUG-15] Cerrar desde recientes detiene la música (limitación del WebView, ver DECISION_MOTOR_AUDIO.md).
+- [BUG-31, BUG-36] Sin insignia BG/NO-BG; se eliminó `player_screen.dart` y el `MiniPlayer` del modo local.
+- [MEJ-06] Pausa al desconectar auriculares (receptor nativo en `MainActivity.kt`, sin pedir foco de audio). [MEJ-11] Aviso de batería la primera vez y en Ajustes del reproductor.
+- Errores de video (no incrustable, etc.): salta a la siguiente; tras 3 seguidos, pausa.
+- `global_player.dart` y `motor_youtube.dart` pasaron por `dart format`.
+- **Ojo al compilar:** `flutter build apk` reutilizó un kernel viejo (`.dart_tool/flutter_build/*/app.dill` del 28/11) y las primeras pruebas corrieron código antiguo. Se resolvió con `flutter clean`.
+- Verificación en el teléfono (Honor, Android 16): suena *MIENTRAS DUERMES* (video bloqueado con la descarga directa); con la app en segundo plano sigue sonando 90 s+ (`state:started`, sin `AudioHardening`); pausa, play y siguiente desde los controles del sistema funcionan; al terminar una canción avanza sola en segundo plano; la UI se sincroniza al volver; el video de fondo se ve detrás del reproductor.
+- **Sin probar:** pantalla bloqueada larga, desconexión de auriculares, llamadas, aviso de batería, botón "anterior" de la UI, consumo de batería.
+- Sin commit (los hace el usuario).
+
+---
+
+## 2026-11-28 · Investigación de BUG-39 (motor de audio del teléfono)
+
+### Docs
+- Nuevo [DECISION_MOTOR_AUDIO.md](DECISION_MOTOR_AUDIO.md) y carpeta [prototipos/](prototipos/README.md).
+- `youtube_explode_dart` 3.1.0: ningún cliente (`androidSdkless`, `android`, `androidVr`, `ios`, `safari`, `mweb`, `tvSimplyEmbedded`) descarga el audio completo de 3 de 4 videoclips probados. Solo funciona el primer ~1 MB.
+- Prototipo con el reproductor oficial de YouTube en WebView + `audio_service`, en el teléfono: el video que falla sonó 2 minutos seguidos en segundo plano, sin silenciarse.
+- Hallazgo: si el servicio en primer plano se detiene y se reinicia con la app en el fondo, Android 16 silencia el audio. El servicio debe mantenerse desde que empieza a sonar.
+- **Decisión:** el motor de MEJ-01 será ese WebView. Pendiente comprobar pantalla bloqueada, controles de la notificación, avance automático, llamadas y batería.
+- Se instaló en el teléfono la app de prueba "Prueba WebView Audio" (`com.claude.prueba.prueba_webview_audio`). Se puede desinstalar cuando ya no se necesite.
+
+---
+
 ## 2026-11-28 · BUG-38 (modo mezcla en la PC)
 
 ### PC

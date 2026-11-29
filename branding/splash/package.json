@@ -1,0 +1,17 @@
+{
+  "name": "playaudio-splash",
+  "private": true,
+  "description": "Animacion del splash de PlayAudio (FEAT-05), hecha con HyperFrames",
+  "scripts": {
+    "preview": "hyperframes preview",
+    "lint": "hyperframes lint",
+    "snapshot": "node render.mjs snapshot",
+    "render": "node render.mjs"
+  },
+  "devDependencies": {
+    "ffmpeg-static": "^5.3.0",
+    "ffprobe-static": "^3.1.0",
+    "gsap": "^3.15.1",
+    "hyperframes": "^0.9.107"
+  }
+}

@@ -25,6 +25,8 @@ function VentanaAjustesFlotante({ playbackSettings }) {
   const mixMode = playbackSettings?.mixMode ?? true
   const skipSilence = playbackSettings?.skipSilence ?? true
   const autoplay = playbackSettings?.autoplay ?? true
+  const teclasMultimedia = playbackSettings?.teclasMultimedia ?? true
+  const iniciarConWindows = playbackSettings?.iniciarConWindows ?? false
 
   return (
     <div className="ajustes-flotante-wrapper">
@@ -87,8 +89,40 @@ function VentanaAjustesFlotante({ playbackSettings }) {
             </label>
           </div>
           
+          <div
+            className="ajuste-item"
+            title="Play/pausa, siguiente y anterior del teclado. Mientras esté activo, otras apps (como Spotify) no reciben esas teclas."
+          >
+            <span className="ajuste-label">Teclas multimedia</span>
+            <label className="ajuste-switch">
+              <input
+                type="checkbox"
+                checked={teclasMultimedia}
+                onChange={(e) => updateSetting('teclasMultimedia', e.target.checked)}
+              />
+              <span className="ajuste-slider round"></span>
+            </label>
+          </div>
+
+          <div
+            className="ajuste-item"
+            title="Arranca oculta en la bandeja al iniciar sesión (solo en la app instalada)."
+          >
+            <span className="ajuste-label">Iniciar con Windows</span>
+            <label className="ajuste-switch">
+              <input
+                type="checkbox"
+                checked={iniciarConWindows}
+                onChange={(e) => updateSetting('iniciarConWindows', e.target.checked)}
+              />
+              <span className="ajuste-slider round"></span>
+            </label>
+          </div>
+
           <p className="ajustes-hint">
-            Estos ajustes se sincronizan automáticamente con la app móvil y se guardan localmente.
+            Atajos (funcionan dentro del juego): Ctrl+Alt+P reproducir/pausar, Ctrl+Alt+Izq/Der
+            anterior/siguiente, Ctrl+Alt+Arriba/Abajo volumen de la música. Cerrar la ventana la deja
+            en la bandeja.
           </p>
         </div>
       )}

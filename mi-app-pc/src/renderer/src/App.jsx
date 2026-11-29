@@ -70,7 +70,8 @@ function App() {
 
     if (window.electron?.onMusicPlay) {
       cleanups.push(window.electron.onMusicPlay((url) => {
-        setMusicUrl(String(url).trim() + '#t=' + Date.now())
+        // #n= fuerza el cambio de URL sin confundirse con el segundo de inicio #t= (BUG-08)
+        setMusicUrl(String(url).trim() + '#n=' + Date.now())
         setIsPlaying(true)
       }))
     }
@@ -80,6 +81,23 @@ function App() {
        que suena (sin tocar musicUrl, que reiniciaria el video). */
     if (window.electron?.onMusicPlayWithCrossfade) {
       cleanups.push(window.electron.onMusicPlayWithCrossfade(() => setIsPlaying(true)))
+    }
+
+    /* Reanudar desde el telefono sin recargar el video */
+    if (window.electron?.onMusicResume) {
+      cleanups.push(window.electron.onMusicResume(() => setIsPlaying(true)))
+    }
+
+    /* Atajos globales y bandeja (FEAT-03) */
+    if (window.electron?.onAlternarReproduccion) {
+      cleanups.push(window.electron.onAlternarReproduccion(() => setIsPlaying((p) => !p)))
+    }
+    if (window.electron?.onCambiarVolumenMusica) {
+      cleanups.push(
+        window.electron.onCambiarVolumenMusica((delta) =>
+          setVolume((v) => Math.max(0, Math.min(100, v + delta)))
+        )
+      )
     }
 
     if (window.electron?.onMusicPause) {

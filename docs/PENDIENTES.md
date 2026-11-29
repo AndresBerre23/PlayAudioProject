@@ -15,7 +15,7 @@ Lista de trabajo del proyecto. Origen: análisis del 2026-11-28 (ver [ANALISIS.m
 | Fase | Objetivo | Ítems |
 |---|---|---|
 | 0 | Desbloquear lo básico (cambios pequeños) | BUG-01, BUG-05, BUG-06, BUG-07, BUG-09, BUG-22, BUG-23, BUG-33 · añadido al probar: BUG-38, BUG-40 |
-| 1 | Segundo plano sólido en el teléfono | MEJ-01 (cierra BUG-02, 03, 04, 15, 16, 17), MEJ-05, MEJ-06, MEJ-11, BUG-35, BUG-36 |
+| 1 | Segundo plano sólido en el teléfono | MEJ-01 con el motor WebView decidido en [DECISION_MOTOR_AUDIO.md](DECISION_MOTOR_AUDIO.md) (cierra BUG-02, 03, 04, 15, 16, 17 y 39), MEJ-06, MEJ-11, BUG-36 |
 | 2 | Protocolo y sincronización fiables | MEJ-18, MEJ-22, MEJ-23, FEAT-04 (cierra BUG-10), BUG-08, 11, 12, 13, 18, 19, 25, 29, 37 |
 | 3 | Control mientras juegas | FEAT-02, FEAT-03, FEAT-01, MEJ-14, MEJ-16 |
 | 4 | Splash animado e identidad (independiente, puede ir en paralelo) | FEAT-05 |
@@ -31,46 +31,46 @@ Lista de trabajo del proyecto. Origen: análisis del 2026-11-28 (ver [ANALISIS.m
 | ID | P | Área | Título | Estado |
 |---|---|---|---|---|
 | BUG-01 | P0 | Móvil | La autoconexión, la IP manual y la reconexión usan el puerto 8080 | ✅ |
-| BUG-02 | P0 | Móvil | `videoFondoActivo` duplicado: el provider nunca cambia y conviven dos motores de audio | ⬜ |
-| BUG-03 | P0 | Móvil | Play/pausa y "anterior" locales actúan solo sobre el WebView | ⬜ |
-| BUG-04 | P1 | Móvil | La UI no refleja los cambios hechos desde la notificación, el bloqueo o los auriculares | ⬜ |
-| BUG-05 | P0 | Móvil | Bucle infinito de reintentos en el proxy de streaming | ✅ |
+| BUG-02 | P0 | Móvil | `videoFondoActivo` duplicado: el provider nunca cambia y conviven dos motores de audio | ✅ |
+| BUG-03 | P0 | Móvil | Play/pausa y "anterior" locales actúan solo sobre el WebView | 🧪 |
+| BUG-04 | P1 | Móvil | La UI no refleja los cambios hechos desde la notificación, el bloqueo o los auriculares | ✅ |
+| BUG-05 | P0 | Móvil | Bucle infinito de reintentos en el proxy de streaming | ⏸️ |
 | BUG-06 | P0 | PC | El botón play/pausa de la PC no hace nada | ✅ |
 | BUG-07 | P0 | PC | Sin teléfono conectado, la cola y la canción actual salen vacías | ✅ |
-| BUG-08 | P1 | PC | `#t=Date.now()` se usa como segundo de inicio: repetir y reanudar saltan al final | ⬜ |
+| BUG-08 | P1 | PC | `#t=Date.now()` se usa como segundo de inicio: repetir y reanudar saltan al final | ✅ |
 | BUG-09 | P0 | PC | El WebSocket acepta comandos de dispositivos no emparejados | ✅ |
-| BUG-10 | P1 | Ambos | Doble `PAIR_REQUEST` y confianza por nombre (`localhost` en Android) | 🔄 |
-| BUG-11 | P1 | Ambos | Los modos de repetición se llaman distinto en cada app (`list` frente a `all`) | ⬜ |
-| BUG-12 | P1 | Ambos | Al conectar, el teléfono pisa los ajustes de la PC | ⬜ |
-| BUG-13 | P1 | Móvil | `Duration` no serializable en `SYNC_QUEUE` / `SYNC_SUGGESTIONS` | ⬜ |
-| BUG-14 | P2 | Móvil | Cada reconexión navega a `MusicScreen` | ⬜ |
-| BUG-15 | P1 | Móvil | Cerrar la app desde recientes destruye el reproductor | ⬜ |
-| BUG-16 | P2 | Móvil | La "preparación silenciosa" descarga el audio dos veces y puede saltar de canción sola | ⬜ |
-| BUG-17 | P2 | Móvil | El modo mezcla local salta varias veces y no funciona en segundo plano | ⬜ |
-| BUG-18 | P1 | Móvil | "Agregar playlist a la cola" en modo remoto reemplaza la cola de la PC | ⬜ |
-| BUG-19 | P1 | PC | Un error de video reinicia la cola desde la primera canción | ⬜ |
+| BUG-10 | P1 | Ambos | Doble `PAIR_REQUEST` y confianza por nombre (`localhost` en Android) | ✅ |
+| BUG-11 | P1 | Ambos | Los modos de repetición se llaman distinto en cada app (`list` frente a `all`) | ✅ |
+| BUG-12 | P1 | Ambos | Al conectar, el teléfono pisa los ajustes de la PC | 🧪 |
+| BUG-13 | P1 | Móvil | `Duration` no serializable en `SYNC_QUEUE` / `SYNC_SUGGESTIONS` | 🧪 |
+| BUG-14 | P2 | Móvil | Cada reconexión navega a `MusicScreen` | 🧪 |
+| BUG-15 | P1 | Móvil | Cerrar la app desde recientes destruye el reproductor | 🔄 |
+| BUG-16 | P2 | Móvil | La "preparación silenciosa" descarga el audio dos veces y puede saltar de canción sola | ✅ |
+| BUG-17 | P2 | Móvil | El modo mezcla local salta varias veces y no funciona en segundo plano | 🧪 |
+| BUG-18 | P1 | Móvil | "Agregar playlist a la cola" en modo remoto reemplaza la cola de la PC | 🧪 |
+| BUG-19 | P1 | PC | Un error de video reinicia la cola desde la primera canción | 🧪 |
 | BUG-20 | P1 | PC | "Saltar silencio" recorta 10 s al inicio y al final y puede saltar varias canciones | ⬜ |
 | BUG-21 | P2 | Ambos | Ecualizador y calidad de audio no tienen ningún efecto | ⬜ |
 | BUG-22 | P1 | PC | Sin instancia única: la segunda instancia choca con los puertos y se cierra | ✅ |
 | BUG-23 | P1 | PC | El instalador de Windows no se genera (icono inválido) | ✅ |
-| BUG-24 | P2 | PC | Autoplay y repetición no se guardan en disco | ⬜ |
-| BUG-25 | P2 | Ambos | Cambiar la repetición en la PC no llega al teléfono | ⬜ |
+| BUG-24 | P2 | PC | Autoplay y repetición no se guardan en disco | ✅ |
+| BUG-25 | P2 | Ambos | Cambiar la repetición en la PC no llega al teléfono | 🧪 |
 | BUG-26 | P3 | PC | `TOGGLE_MAXIMIZE_APP` sin handler | ⬜ |
 | BUG-27 | P2 | PC | Borrar la canción actual desde la PC no ajusta la reproducción | ⬜ |
 | BUG-28 | P2 | PC | "Desconectar dispositivo" no reinicia el índice actual | ⬜ |
-| BUG-29 | P2 | Ambos | El descubrimiento anuncia una IP elegida por heurística (VPN, Hyper-V, WSL) | ⬜ |
-| BUG-30 | P3 | Ambos | Mensajes que nadie maneja (`NOW_PLAYING`, `MUSIC_PLAY`, `MUSIC_ENDED`) | ⬜ |
-| BUG-31 | P2 | Móvil | Insignia de depuración "BG/NO-BG" visible en el mini reproductor | ⬜ |
+| BUG-29 | P2 | Ambos | El descubrimiento anuncia una IP elegida por heurística (VPN, Hyper-V, WSL) | 🧪 |
+| BUG-30 | P3 | Ambos | Mensajes que nadie maneja (`NOW_PLAYING`, `MUSIC_PLAY`, `MUSIC_ENDED`) | ✅ |
+| BUG-31 | P2 | Móvil | Insignia de depuración "BG/NO-BG" visible en el mini reproductor | ✅ |
 | BUG-32 | P3 | Móvil | El test por defecto (contador) está roto | ⬜ |
 | BUG-33 | P1 | Repo | Archivos de depuración versionados (uno con una IP pública) | ✅ |
 | BUG-34 | P3 | PC | `setAppUserModelId('com.electron')` en lugar del appId real | ⬜ |
-| BUG-35 | P2 | Móvil | Posible elección de una pista de audio doblada | 🧪 |
-| BUG-36 | P1 | Móvil | Dos o tres reproductores a la vez en modo local (verificar) | ⬜ |
-| BUG-37 | P2 | Ambos | Reordenar la cola en remoto queda desfasado una posición | ⬜ |
+| BUG-35 | P2 | Móvil | Posible elección de una pista de audio doblada | ⏸️ |
+| BUG-36 | P1 | Móvil | Dos o tres reproductores a la vez en modo local (verificar) | ✅ |
+| BUG-37 | P2 | Ambos | Reordenar la cola en remoto queda desfasado una posición | 🧪 |
 | BUG-38 | P0 | PC | Con el modo mezcla activo, la reproducción no arranca o se pausa sola | ✅ |
-| BUG-39 | P0 | Móvil | YouTube responde 403 al audio de algunos videos: en segundo plano no suena | ⬜ |
+| BUG-39 | P0 | Móvil | YouTube responde 403 al audio de algunos videos: en segundo plano no suena | ✅ |
 | BUG-40 | P0 | Móvil | Bucle de reconexión mientras la PC no aprueba el emparejamiento | ✅ |
-| BUG-41 | P1 | PC | Tras cada crossfade se informa "pausado" y se deja de enviar el progreso | ⬜ |
+| BUG-41 | P1 | PC | Tras cada crossfade se informa "pausado" y se deja de enviar el progreso | ✅ |
 
 ### Detalle
 
@@ -268,6 +268,10 @@ Lista de trabajo del proyecto. Origen: análisis del 2026-11-28 (ver [ANALISIS.m
 - **No lo causa la Fase 0:** el código anterior hacía las mismas peticiones (y ante el 403 entraba en el bucle infinito de BUG-05).
 - **Hipótesis:** el patrón coincide con lo que la guía de PO Token de yt-dlp describe (sin token, algunos videos dan 403 tras ~1 MB).
 - **Propuesta (investigar):** probar otros clientes o versiones cuando salgan, generar PO tokens, usar otro extractor, o replantear el motor de audio en segundo plano. Afecta directamente a MEJ-01.
+- **Investigado (2026-11-28):**
+  - Ningún cliente de `youtube_explode_dart` 3.1.0 descarga el audio completo de 3 de 4 videoclips probados.
+  - El reproductor oficial de YouTube en un WebView, mantenido por `audio_service`, sí sonó 2 minutos seguidos en segundo plano con el video que falla.
+  - **Decisión:** cambiar el motor del teléfono a ese WebView (ver [DECISION_MOTOR_AUDIO.md](DECISION_MOTOR_AUDIO.md)). Se cierra al implementar MEJ-01.
 
 #### BUG-40 · P0 · Móvil: bucle de reconexión mientras la PC no aprueba el emparejamiento
 - **Encontrado:** en la prueba del 2026-11-28. Al elegir la PC descubierta, el teléfono reconectaba cada ~0,6 s y la solicitud de emparejamiento se cerraba antes de poder aprobarla.
@@ -288,35 +292,37 @@ Lista de trabajo del proyecto. Origen: análisis del 2026-11-28 (ver [ANALISIS.m
 
 | ID | P | Área | Título | Estado |
 |---|---|---|---|---|
-| MEJ-01 | P0 | Móvil | Motor de audio único con la cola en el handler (base del segundo plano) | ⬜ |
+| MEJ-01 | P0 | Móvil | Motor de audio único con la cola en el handler (base del segundo plano) | ✅ |
 | MEJ-02 | P1 | Móvil | Dividir `AudioProvider` (1783 líneas) y crear una interfaz común local/remoto | ⬜ |
 | MEJ-03 | P1 | Móvil | Unificar las pantallas duplicadas (`*_remote`) | ⬜ |
 | MEJ-04 | P2 | Móvil | Evitar reconstruir toda la app en cada tick de posición | ⬜ |
-| MEJ-05 | P1 | Móvil | Cachear el manifest y la URL del stream por `videoId` | 🔄 |
-| MEJ-06 | P1 | Móvil | Configurar `audio_session`: llamadas y desconexión de auriculares | ⬜ |
-| MEJ-07 | P2 | Móvil | Quitar `just_audio_background`, la `MainActivity` sin uso y los comentarios obsoletos | ⬜ |
+| MEJ-05 | P1 | Móvil | Cachear el manifest y la URL del stream por `videoId` | ⏸️ |
+| MEJ-06 | P1 | Móvil | Configurar `audio_session`: llamadas y desconexión de auriculares | 🧪 |
+| MEJ-07 | P2 | Móvil | Quitar `just_audio_background`, la `MainActivity` sin uso y los comentarios obsoletos | 🔄 |
 | MEJ-08 | P2 | Móvil | Sacar la navegación del provider (`navigatorKey` global) | ⬜ |
 | MEJ-09 | P3 | Móvil | Guardar el historial en JSON (hoy se separa con `\|`) | ⬜ |
 | MEJ-10 | P2 | Móvil | Reducir el consumo de cuota de YouTube Data API | ⬜ |
-| MEJ-11 | P1 | Móvil | Guía y permiso para la optimización de batería del fabricante | ⬜ |
+| MEJ-11 | P1 | Móvil | Guía y permiso para la optimización de batería del fabricante | 🧪 |
 | MEJ-12 | P2 | Móvil | Configuración de release: applicationId, firma y OAuth | ⬜ |
 | MEJ-13 | P3 | Móvil | Deprecaciones (`withOpacity`, `print`) y lints | ⬜ |
-| MEJ-14 | P1 | PC | Motor de audio ligero (sin decodificar video mientras juegas) | ⬜ |
+| MEJ-14 | P1 | PC | Motor de audio ligero (sin decodificar video mientras juegas) | ⏸️ |
 | MEJ-15 | P1 | PC | Búsqueda y sugeridas sin depender de Invidious | ⬜ |
 | MEJ-16 | P2 | PC | Sondeo de volumen de Windows cada 1 s | 🔄 |
 | MEJ-17 | P2 | PC | Endurecer Electron (`webSecurity`, `sandbox`, validación) | ⬜ |
-| MEJ-18 | P1 | Ambos | Un solo estado de reproducción en la PC (`STATE_SNAPSHOT`) | ⬜ |
-| MEJ-19 | P2 | Ambos | `MUSIC_PROGRESS` con `videoId`, `author` e índice | ⬜ |
+| MEJ-18 | P1 | Ambos | Un solo estado de reproducción en la PC (`STATE_SNAPSHOT`) | 🔄 |
+| MEJ-19 | P2 | Ambos | `MUSIC_PROGRESS` con `videoId`, `author` e índice | ✅ |
 | MEJ-20 | P2 | PC | Reglas del firewall de Windows en el instalador | ⬜ |
 | MEJ-21 | P2 | PC | Dividir `src/main/index.js` (1008 líneas) en módulos | ⬜ |
-| MEJ-22 | P1 | Ambos | Comandos explícitos (siguiente, anterior, reanudar, índice) | ⬜ |
-| MEJ-23 | P2 | Ambos | Versionar el protocolo | ⬜ |
+| MEJ-22 | P1 | Ambos | Comandos explícitos (siguiente, anterior, reanudar, índice) | ✅ |
+| MEJ-23 | P2 | Ambos | Versionar el protocolo | ✅ |
 | MEJ-24 | P2 | Ambos | Tests automáticos de la lógica de cola | ⬜ |
 | MEJ-25 | P3 | Repo | Limpieza: carpetas de skills duplicadas y READMEs de plantilla | ⬜ |
 
 ### Detalle
 
 #### MEJ-01 · P0 · Móvil: motor de audio único
+> **Actualizado (2026-11-28):** el motor será el reproductor oficial de YouTube en un WebView persistente, no `just_audio` (ver [DECISION_MOTOR_AUDIO.md](DECISION_MOTOR_AUDIO.md)). El resto de esta descripción sigue valiendo, cambiando "`just_audio`" por "WebView". Con ese cambio, BUG-05, BUG-35 y MEJ-05 (del proxy de `just_audio`) dejan de aplicar al motor.
+
 Diseño completo en [ANALISIS.md §4](ANALISIS.md#4-diseño-propuesto-reproducción-en-segundo-plano-teléfono). Resumen: `AudioPlayerHandler` siempre suena. La cola, la repetición y siguiente/anterior viven en el handler (`queue`, `skipToQueueItem`). La UI observa `playbackState` y `mediaItem`. El WebView de video, si se usa, va siempre silenciado y sincronizado. Se eliminan el handoff de `didChangeAppLifecycleState` y la "preparación silenciosa". Cierra BUG-02, 03, 04, 15, 16 y 17. Cerrar con el checklist de la sección 4 del análisis.
 
 #### MEJ-02 · P1 · Móvil: dividir `AudioProvider`
@@ -357,6 +363,8 @@ Cambiar `applicationId` (hoy `com.example.mi_control_remoto`), crear un keystore
 
 #### MEJ-14 · P1 · PC: motor de audio ligero
 Hoy suenan 2 iframes de YouTube ocultos (A/B) que decodifican video mientras juegas. Evaluar: obtener la URL de solo audio en main (por ejemplo con `youtubei.js`) y reproducir con `<audio>` + Web Audio API. Eso da crossfade real, ecualizador real (BUG-21), detección de silencio (BUG-20), normalización de volumen y menos uso de GPU y CPU. Mantener el iframe como respaldo si falla la extracción. Hay que tener presente el riesgo de términos de servicio ([ANALISIS.md §7](ANALISIS.md#7-riesgos-y-dependencias-externas)).
+
+**Descartado por ahora (Fase 3, 2026-11-29):** la investigación de BUG-39 mostró que YouTube responde 403 a las URLs de audio extraídas fuera de su reproductor ([DECISION_MOTOR_AUDIO.md](DECISION_MOTOR_AUDIO.md)); el teléfono pasó por eso al reproductor oficial. En la PC se reduce el costo de otra forma: `backgroundThrottling: false` y ventana oculta en la bandeja mientras se juega. Revisar si cambia la extracción.
 
 #### MEJ-15 · P1 · PC: búsqueda y sugeridas
 Las búsquedas dependen de 6 instancias públicas de Invidious fijas en el código (`src/main/index.js:730-737`) que se caen o cierran su API. Las sugeridas son búsquedas "artista + music". Alternativas: `youtubei.js` en main (búsqueda, "a continuación", mix de radio), o delegar la búsqueda al teléfono cuando está conectado (ya lo hace con `youtube_explode`).
@@ -399,11 +407,11 @@ Las mismas skills están copiadas en `.agent/`, `.agents/` y `.windsurf/`, y en 
 
 | ID | P | Área | Título | Estado |
 |---|---|---|---|---|
-| FEAT-01 | P1 | Ambos | Pasar la música del teléfono a la PC y viceversa (con cola y posición) | ⬜ |
-| FEAT-02 | P1 | Móvil | Controlar la PC desde la notificación y la pantalla de bloqueo del teléfono | ⬜ |
-| FEAT-03 | P1 | PC | Atajos globales, icono en la bandeja e inicio con Windows | ⬜ |
-| FEAT-04 | P1 | Ambos | Emparejamiento por código QR con token | ⬜ |
-| FEAT-05 | P1 | Móvil | Splash animado del logo con HyperFrames | ⬜ |
+| FEAT-01 | P1 | Ambos | Pasar la música del teléfono a la PC y viceversa (con cola y posición) | 🧪 |
+| FEAT-02 | P1 | Móvil | Controlar la PC desde la notificación y la pantalla de bloqueo del teléfono | ✅ |
+| FEAT-03 | P1 | PC | Atajos globales, icono en la bandeja e inicio con Windows | 🧪 |
+| FEAT-04 | P1 | Ambos | Emparejamiento por código QR con token | 🧪 |
+| FEAT-05 | P1 | Móvil | Splash animado del logo con HyperFrames | ✅ |
 | FEAT-06 | P2 | Móvil | Temporizador de apagado | ⬜ |
 | FEAT-07 | P2 | Ambos | Playlists y favoritos propios (sin cuenta de Google) | ⬜ |
 | FEAT-08 | P2 | Móvil | Calidad automática según WiFi o datos móviles | ⬜ |

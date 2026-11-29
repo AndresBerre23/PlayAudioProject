@@ -1,0 +1,371 @@
+<!doctype html>
+<!--
+  Splash animado de PlayAudio (FEAT-05), hecho con HyperFrames.
+
+  Regla importante: el PRIMER FOTOGRAMA es igual al splash nativo de Android
+  (logo centrado al 52 % del ancho, fondo #0F0F1A; ver generar_assets.py), así
+  el paso del splash nativo al video no se nota.
+
+  Render:  npm run render   (deja el MP4 en mi_control_remoto/assets/splash/)
+  Vista:   npm run preview
+-->
+<html lang="es" data-resolution="square">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1080, height=1080" />
+    <script src="vendor/gsap.min.js"></script>
+    <style>
+      @font-face {
+        font-family: 'Orbitron';
+        src: url('fonts/Orbitron-Variable.ttf') format('truetype');
+        font-weight: 400 900;
+      }
+      @font-face {
+        font-family: 'Rajdhani';
+        src: url('fonts/Rajdhani-SemiBold.ttf') format('truetype');
+        font-weight: 600;
+      }
+      :root {
+        --fondo: #0f0f1a;
+        --cian: #00c6ff;
+        --azul: #0072ff;
+        --turquesa: #3ff2e6;
+        /* Logo en el primer fotograma: 52 % de 1080 = 561.6 px (589x392 original) */
+        --logo-w: 561.6px;
+        --logo-h: 373.8px;
+      }
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 1080px;
+        height: 1080px;
+        overflow: hidden;
+        background: var(--fondo);
+      }
+      #root {
+        position: relative;
+        width: 1080px;
+        height: 1080px;
+        overflow: hidden;
+        background: var(--fondo);
+      }
+      /* Todo se coloca desde el centro del cuadro */
+      .centro {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+      }
+
+      /* --- Luz de fondo --- */
+      #aura {
+        width: 980px;
+        height: 980px;
+        margin: -490px 0 0 -490px;
+        border-radius: 50%;
+        background: radial-gradient(
+          circle,
+          rgba(0, 150, 255, 0.34) 0%,
+          rgba(0, 114, 255, 0.14) 34%,
+          rgba(15, 15, 26, 0) 68%
+        );
+        opacity: 0;
+      }
+
+      /* --- Ondas expansivas (como un pulso de sonido) --- */
+      .anillo {
+        width: 600px;
+        height: 600px;
+        margin: -300px 0 0 -300px;
+        border-radius: 50%;
+        border: 5px solid var(--cian);
+        box-shadow:
+          0 0 30px rgba(0, 198, 255, 0.7),
+          inset 0 0 30px rgba(0, 198, 255, 0.5);
+        opacity: 0;
+      }
+      #anillo2 {
+        border-width: 3px;
+        border-color: var(--turquesa);
+      }
+
+      /* --- Chispas --- */
+      .chispa {
+        width: 10px;
+        height: 10px;
+        margin: -5px 0 0 -5px;
+        border-radius: 50%;
+        background: #bff6ff;
+        box-shadow:
+          0 0 12px 4px rgba(0, 198, 255, 0.9),
+          0 0 26px 8px rgba(0, 114, 255, 0.5);
+        opacity: 0;
+      }
+
+      /* --- Logo --- */
+      #logo {
+        width: var(--logo-w);
+        height: var(--logo-h);
+        margin: calc(var(--logo-h) / -2) 0 0 calc(var(--logo-w) / -2);
+      }
+      #logo .capa {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+      #halo {
+        background: url('assets/logo.png') center / 100% 100% no-repeat;
+        filter: blur(34px) brightness(1.5) saturate(1.4);
+        opacity: 0;
+      }
+      /* Capas recortadas con la forma del logo */
+      .mascara {
+        -webkit-mask-image: url('assets/logo.png');
+        mask-image: url('assets/logo.png');
+        -webkit-mask-size: 100% 100%;
+        mask-size: 100% 100%;
+        overflow: hidden;
+      }
+      #destello {
+        background: radial-gradient(circle, #ffffff 0%, #9ff4ff 60%, #00c6ff 100%);
+        opacity: 0;
+      }
+      #barrido {
+        position: absolute;
+        top: -40%;
+        left: 0;
+        width: 190px;
+        height: 180%;
+        background: linear-gradient(
+          90deg,
+          rgba(255, 255, 255, 0) 0%,
+          rgba(200, 250, 255, 0.85) 50%,
+          rgba(255, 255, 255, 0) 100%
+        );
+        transform: rotate(18deg);
+      }
+
+      /* --- Ecualizador --- */
+      #ecualizador {
+        width: 600px;
+        height: 150px;
+        margin: -75px 0 0 -300px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .barra {
+        width: 14px;
+        height: 150px;
+        border-radius: 7px;
+        background: linear-gradient(180deg, var(--turquesa), var(--cian) 45%, var(--azul));
+        box-shadow: 0 0 16px rgba(0, 198, 255, 0.55);
+      }
+
+      /* --- Linea de luz bajo el nombre --- */
+      #linea {
+        width: 640px;
+        height: 4px;
+        margin: -2px 0 0 -320px;
+        border-radius: 2px;
+        background: linear-gradient(
+          90deg,
+          rgba(0, 114, 255, 0) 0%,
+          var(--cian) 30%,
+          #e8fdff 50%,
+          var(--cian) 70%,
+          rgba(0, 114, 255, 0) 100%
+        );
+        box-shadow: 0 0 18px rgba(0, 198, 255, 0.9);
+        transform: scaleX(0);
+      }
+
+      /* --- Nombre y lema --- */
+      #nombre {
+        width: 1000px;
+        margin-left: -500px;
+        text-align: center;
+        font-family: 'Orbitron', sans-serif;
+        font-weight: 800;
+        font-size: 94px;
+        line-height: 1;
+        letter-spacing: 0.04em;
+        white-space: nowrap;
+      }
+      #nombre span {
+        display: inline-block;
+        opacity: 0;
+      }
+      #nombre .play {
+        color: #f2f8ff;
+        text-shadow: 0 0 18px rgba(160, 220, 255, 0.35);
+      }
+      #nombre .audio {
+        background: linear-gradient(180deg, #7ff8ff 0%, var(--cian) 50%, var(--azul) 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+        filter: drop-shadow(0 0 14px rgba(0, 198, 255, 0.65));
+      }
+      #lema {
+        width: 1000px;
+        margin-left: -500px;
+        text-align: center;
+        font-family: 'Rajdhani', sans-serif;
+        font-weight: 600;
+        font-size: 36px;
+        letter-spacing: 0.42em;
+        color: #8fb2d9;
+        opacity: 0;
+        white-space: nowrap;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="main"
+      data-start="0"
+      data-duration="2.9"
+      data-width="1080"
+      data-height="1080"
+    >
+      <div id="aura" class="centro"></div>
+      <div id="anillo1" class="centro anillo"></div>
+      <div id="anillo2" class="centro anillo"></div>
+      <div id="chispas"></div>
+
+      <div id="ecualizador" class="centro"></div>
+      <div id="linea" class="centro"></div>
+      <div id="nombre" class="centro"></div>
+      <div id="lema" class="centro">TU MÚSICA · TU JUEGO</div>
+
+      <div id="logo" class="centro">
+        <div id="halo" class="capa"></div>
+        <img id="logoImg" class="capa" src="assets/logo.png" alt="PlayAudio" />
+        <div class="capa mascara"><div id="destello" class="capa"></div></div>
+        <div class="capa mascara"><div id="barrido"></div></div>
+      </div>
+    </div>
+
+    <script>
+      // Generador pseudoaleatorio con semilla: el video sale igual en cada render
+      let semilla = 7
+      const azar = () => {
+        semilla = (semilla * 16807) % 2147483647
+        return (semilla - 1) / 2147483646
+      }
+
+      // --- Construir piezas repetidas ---
+      const NUM_BARRAS = 25
+      const ecualizador = document.getElementById('ecualizador')
+      for (let i = 0; i < NUM_BARRAS; i++) {
+        const b = document.createElement('div')
+        b.className = 'barra'
+        ecualizador.appendChild(b)
+      }
+      const NUM_CHISPAS = 22
+      const chispas = document.getElementById('chispas')
+      for (let i = 0; i < NUM_CHISPAS; i++) {
+        const c = document.createElement('div')
+        c.className = 'centro chispa'
+        chispas.appendChild(c)
+      }
+      const nombre = document.getElementById('nombre')
+      ;[...'PLAY'].forEach((l) => (nombre.innerHTML += `<span class="play">${l}</span>`))
+      ;[...'AUDIO'].forEach((l) => (nombre.innerHTML += `<span class="audio">${l}</span>`))
+
+      // --- Posiciones finales (relativas al centro del cuadro) ---
+      const Y_LOGO = -150 // el logo sube
+      const ESCALA_LOGO = 0.82
+      const Y_NOMBRE = 168
+      const Y_LINEA = 240
+      const Y_LEMA = 290
+
+      const tl = gsap.timeline({ paused: true })
+      // Aparicion instantanea con .to (no fromTo): fromTo pintaria sus valores
+      // iniciales desde el fotograma 0 y el primer fotograma debe ser solo el logo
+      const encender = (el, t, props) => tl.to(el, { ...props, duration: 0.01, ease: 'none' }, t)
+
+      // Estado inicial = splash nativo: solo el logo, quieto y centrado
+      tl.set('#logo', { x: 0, y: 0, scale: 1 }, 0)
+      tl.set('#ecualizador', { y: Y_NOMBRE }, 0)
+      tl.set('#linea', { y: Y_LINEA }, 0)
+      tl.set('#nombre', { y: Y_NOMBRE - 47 }, 0)
+      tl.set('#lema', { y: Y_LEMA - 18 }, 0)
+      tl.set('#barrido', { x: -320 }, 0)
+      tl.set('.barra', { scaleY: 0 }, 0)
+
+      // 1) Carga: el logo se encoge un poco y empieza a brillar
+      tl.to('#logo', { scale: 0.94, duration: 0.32, ease: 'power2.in' }, 0.05)
+      tl.to('#halo', { opacity: 0.55, duration: 0.32, ease: 'power1.in' }, 0.05)
+      tl.fromTo('#aura', { opacity: 0, scale: 0.5 }, { opacity: 0.8, scale: 1, duration: 0.5, ease: 'power2.out' }, 0.2)
+
+      // 2) Pulso: rebote, destello, ondas y chispas
+      tl.to('#logo', { scale: 1.07, duration: 0.3, ease: 'back.out(2.2)' }, 0.37)
+      encender('#destello', 0.37, { opacity: 0.55 })
+      tl.to('#destello', { opacity: 0, duration: 0.4, ease: 'power2.out' }, 0.38)
+      tl.set('#anillo1', { scale: 0.55 }, 0)
+      encender('#anillo1', 0.37, { opacity: 0.95 })
+      tl.to('#anillo1', { opacity: 0, scale: 1.9, duration: 0.75, ease: 'power2.out' }, 0.38)
+      tl.set('#anillo2', { scale: 0.5 }, 0)
+      encender('#anillo2', 0.47, { opacity: 0.8 })
+      tl.to('#anillo2', { opacity: 0, scale: 1.6, duration: 0.8, ease: 'power2.out' }, 0.48)
+      document.querySelectorAll('.chispa').forEach((c, i) => {
+        const angulo = (i / NUM_CHISPAS) * Math.PI * 2 + azar() * 0.5
+        const distancia = 300 + azar() * 190
+        const tam = 0.5 + azar() * 0.9
+        const inicio = 0.38 + azar() * 0.08
+        tl.set(c, { x: Math.cos(angulo) * 150, y: Math.sin(angulo) * 100, scale: tam }, 0)
+        encender(c, inicio, { opacity: 1 })
+        tl.to(
+          c,
+          { x: Math.cos(angulo) * distancia, y: Math.sin(angulo) * distancia, opacity: 0, scale: tam * 0.3, duration: 0.55 + azar() * 0.3, ease: 'power3.out' },
+          inicio + 0.01
+        )
+      })
+
+      // 3) Barrido de luz sobre el logo
+      tl.to('#barrido', { x: 720, duration: 0.6, ease: 'power2.inOut' }, 0.48)
+
+      // 4) El logo sube y deja sitio al nombre
+      tl.to('#logo', { y: Y_LOGO, scale: ESCALA_LOGO, duration: 0.6, ease: 'power3.inOut' }, 0.78)
+      tl.to('#aura', { y: Y_LOGO, scale: 0.85, opacity: 0.65, duration: 0.6, ease: 'power3.inOut' }, 0.78)
+
+      // 5) Ecualizador: las barras rebotan al ritmo y se aplastan en una linea
+      document.querySelectorAll('.barra').forEach((b, i) => {
+        const centro = 1 - Math.abs(i - (NUM_BARRAS - 1) / 2) / ((NUM_BARRAS - 1) / 2) // 1 en el centro
+        const alto = () => Math.max(0.12, Math.min(1, 0.25 + centro * 0.55 + (azar() - 0.5) * 0.6))
+        const t0 = 0.98 + Math.abs(i - (NUM_BARRAS - 1) / 2) * 0.006
+        tl.to(b, { scaleY: alto(), duration: 0.14, ease: 'power2.out' }, t0)
+        tl.to(b, { scaleY: alto() * 0.55, duration: 0.12, ease: 'sine.inOut' }, t0 + 0.14)
+        tl.to(b, { scaleY: alto(), duration: 0.12, ease: 'sine.inOut' }, t0 + 0.26)
+        tl.to(b, { scaleY: alto() * 0.7, duration: 0.11, ease: 'sine.inOut' }, t0 + 0.38)
+        tl.to(b, { scaleY: 0.03, opacity: 0, duration: 0.16, ease: 'power3.in' }, 1.55)
+      })
+      tl.fromTo('#linea', { scaleX: 0, opacity: 1 }, { scaleX: 1, duration: 0.42, ease: 'power3.out' }, 1.64)
+
+      // 6) El nombre aparece letra a letra desde la linea
+      tl.fromTo(
+        '#nombre span',
+        { opacity: 0, y: 46, scale: 0.7 },
+        { opacity: 1, y: 0, scale: 1, duration: 0.42, ease: 'back.out(1.8)', stagger: 0.035 },
+        1.7
+      )
+      tl.fromTo('#lema', { opacity: 0, scale: 1.12 }, { opacity: 1, scale: 1, duration: 0.5, ease: 'power3.out' }, 2.02)
+
+      // 7) Final: el logo respira y la linea brilla
+      tl.to('#halo', { opacity: 0.95, duration: 0.3, ease: 'sine.inOut' }, 2.25)
+      tl.to('#halo', { opacity: 0.6, duration: 0.35, ease: 'sine.inOut' }, 2.55)
+      tl.to('#linea', { opacity: 0.75, duration: 0.3, ease: 'sine.inOut' }, 2.4)
+
+      window.__timelines = window.__timelines || {}
+      window.__timelines['main'] = tl
+      tl.seek(0)
+    </script>
+  </body>
+</html>

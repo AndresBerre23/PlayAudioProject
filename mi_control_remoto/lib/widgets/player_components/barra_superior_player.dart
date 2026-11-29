@@ -10,6 +10,10 @@ class BarraSuperiorPlayer extends StatelessWidget {
   final VoidCallback onAbrirAjustes;
   final Function(String, {IconData? icono}) onMostrarFeedback;
 
+  /// Botón opcional para pasar la música a la PC o al teléfono (FEAT-01).
+  final IconData? iconoTransferir;
+  final VoidCallback? onTransferir;
+
   const BarraSuperiorPlayer({
     super.key,
     required this.mostrarLetra,
@@ -19,6 +23,8 @@ class BarraSuperiorPlayer extends StatelessWidget {
     required this.onVolver,
     required this.onAbrirAjustes,
     required this.onMostrarFeedback,
+    this.iconoTransferir,
+    this.onTransferir,
   });
 
   @override
@@ -46,6 +52,17 @@ class BarraSuperiorPlayer extends StatelessWidget {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (onTransferir != null) ...[
+                GestureDetector(
+                  onTap: onTransferir,
+                  child: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: const BoxDecoration(shape: BoxShape.circle),
+                    child: Icon(iconoTransferir ?? Icons.swap_horiz, color: const Color(0xFF00C6FF), size: 22),
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
               GestureDetector(
                 onTap: onToggleLetra,
                 child: Container(

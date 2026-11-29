@@ -1,17 +1,16 @@
 import 'dart:async';
-import 'dart:io';
+import 'dart:math';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
-import 'package:youtube_player_flutter/youtube_player_flutter.dart';
-import 'package:audio_service/audio_service.dart';
 import '../models/track_info.dart';
 import '../services/discovery_service.dart';
 import '../services/socket_service.dart';
 import '../services/youtube_service.dart';
 import '../services/lyrics_service.dart';
-import '../services/audio_player_handler.dart';
+import '../services/youtube_audio_handler.dart';
+import '../services/sistema_service.dart';
 import '../main.dart';
 import '../screens/home_screen.dart';
 import '../screens/music_screen.dart';
@@ -37,7 +36,7 @@ enum ConnectionStatus {
 
 enum RepeatMode { off, list, single }
 
-class AudioProvider with ChangeNotifier, WidgetsBindingObserver {
+class AudioProvider with ChangeNotifier {
   final SocketService _socketService = SocketService();
   final DiscoveryService _discoveryService = DiscoveryService();
 
@@ -50,9 +49,6 @@ class AudioProvider with ChangeNotifier, WidgetsBindingObserver {
   List<Device> _foundDevices = [];
   StreamSubscription? _discoverySubscription;
   Timer? _discoveryTimer;
-
-  // Timer para la preparación silenciosa del background player
-  Timer? _prepareTimer;
 
   final YouTubeService _youtubeService = YouTubeService();
   bool _isLoggedIn = false;
@@ -72,14 +68,6 @@ class AudioProvider with ChangeNotifier, WidgetsBindingObserver {
 
   bool _isLocalMode = false;
   bool get isLocalMode => _isLocalMode;
-  YoutubePlayerController? _localPlayerController;
-  YoutubePlayerController? get localPlayerController => _localPlayerController;
-
-  void setGlobalController(YoutubePlayerController? controller) {
-    _localPlayerController = controller;
-    notifyListeners();
-  }
-
   VoidCallback? _onExpandPlayer;
   void setExpandPlayerCallback(VoidCallback? callback) {
     _onExpandPlayer = callback;
@@ -92,18 +80,12 @@ class AudioProvider with ChangeNotifier, WidgetsBindingObserver {
   bool _videoFondoActivo = false;
   bool get videoFondoActivo => _videoFondoActivo;
 
+  /// Muestra u oculta el video detrás del reproductor expandido. Es solo
+  /// decoración: el sonido sale siempre del mismo motor.
   void setVideoFondoActivo(bool value) {
     _videoFondoActivo = value;
     notifyListeners();
     _guardarVideoFondoPreference();
-
-    if (_isLocalMode && _isPlayingMusic && _currentTrack != null) {
-      if (!value) {
-        _transitionToBackgroundAudio();
-      } else {
-        _transitionToForegroundVideo();
-      }
-    }
   }
 
   Future<void> _guardarVideoFondoPreference() async {
@@ -113,13 +95,15 @@ class AudioProvider with ChangeNotifier, WidgetsBindingObserver {
 
   Future<void> _cargarVideoFondoPreference() async {
     final prefs = await SharedPreferences.getInstance();
-    _videoFondoActivo = prefs.getBool('videoFondoActivo') ?? _isLocalMode;
+    _videoFondoActivo = prefs.getBool('videoFondoActivo') ?? false;
   }
 
-  AudioHandler? _audioHandler;
-  AudioHandler? get audioHandler => _audioHandler;
-  bool _isBackgroundAudioActive = false;
-  bool get isBackgroundAudioActive => _isBackgroundAudioActive;
+  /// Motor del modo local (reproductor oficial de YouTube + audio_service).
+  YoutubeAudioHandler? _audioHandler;
+  YoutubeAudioHandler? get audioHandler => _audioHandler;
+  StreamSubscription? _estadoHandlerSub;
+  StreamSubscription? _progresoHandlerSub;
+  int _erroresSeguidos = 0;
 
   bool _autoplaySugeridas = true;
   List<TrackInfo> _suggestedTracks = [];
@@ -192,7 +176,7 @@ class AudioProvider with ChangeNotifier, WidgetsBindingObserver {
   int get mixTransitionDuration => _mixTransitionDuration;
   Map<String, List<double>> get equalizerPresets => _equalizerPresets;
 
-  AudioProvider({AudioHandler? audioHandler}) {
+  AudioProvider({YoutubeAudioHandler? audioHandler}) {
     if (audioHandler != null) {
       _audioHandler = audioHandler;
       _setupAudioHandlerCallbacks();
@@ -203,16 +187,20 @@ class AudioProvider with ChangeNotifier, WidgetsBindingObserver {
       if (connected && _status != ConnectionStatus.connected) {
         _status = ConnectionStatus.connecting;
         notifyListeners();
-        _socketService.requestPairing(_ultimoNombreDispositivo);
+        // Un solo PAIR_REQUEST por conexión, con el id persistente (BUG-10)
+        _socketService.requestPairing(_deviceId, _ultimoNombreDispositivo,
+            token: _tokenPc, codigo: _codigoPendiente);
         Future.delayed(const Duration(milliseconds: 500), () {
           if (_socketService.isConnected) {
             // Pedir cola + sugeridas a la PC (nueva API centralizada)
             _socketService.getQueueAndSuggestions();
             _socketService.requestCurrentState();
-            _syncSettings();
+            // Los ajustes no se envían: la PC es la fuente de verdad y los manda
+            // con SYNC_ALL_SETTINGS al aceptar el emparejamiento (BUG-12).
           }
         });
       } else if (!connected && _status == ConnectionStatus.connected) {
+        if (_isLocalMode) return; // se soltó la PC para seguir en el teléfono
         if (isIntentional) {
           _status = ConnectionStatus.disconnected;
           notifyListeners();
@@ -229,11 +217,33 @@ class AudioProvider with ChangeNotifier, WidgetsBindingObserver {
     _init();
   }
 
-  String _ultimoNombreDispositivo = 'Movil Flutter';
+  /// Identidad del teléfono para emparejar: id aleatorio guardado una vez y el
+  /// modelo como nombre legible (antes era Platform.localHostname, que en
+  /// Android suele ser "localhost" para todos los teléfonos, BUG-10).
+  String _ultimoNombreDispositivo = 'Teléfono';
+  String _deviceId = '';
+  /// Token que entrega la PC al confiar en este teléfono (FEAT-04).
+  String? _tokenPc;
+  /// Código del QR escaneado, para el próximo PAIR_REQUEST.
+  String? _codigoPendiente;
+
+  Future<void> _cargarIdentidad() async {
+    final prefs = await SharedPreferences.getInstance();
+    var id = prefs.getString('device_id');
+    if (id == null || id.isEmpty) {
+      final azar = Random.secure();
+      id = List.generate(16, (_) => azar.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+      await prefs.setString('device_id', id);
+    }
+    _deviceId = id;
+    _tokenPc = prefs.getString('token_pc');
+    _ultimoNombreDispositivo = await SistemaService.modeloDispositivo();
+  }
 
   Future<void> _init() async {
-    WidgetsBinding.instance.addObserver(this);
+    await _cargarIdentidad();
     await _cargarSettings();
+    await _cargarVideoFondoPreference();
     await _cargarHistorial();
     tryRestoreSession();
     _checkAutoConnect();
@@ -241,77 +251,84 @@ class AudioProvider with ChangeNotifier, WidgetsBindingObserver {
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _prepareTimer?.cancel();
+    _estadoHandlerSub?.cancel();
+    _progresoHandlerSub?.cancel();
     _yt.close();
     _socketService.disconnect();
-    _localPlayerController?.dispose();
     super.dispose();
   }
 
   // =======================================================
-  // LIFECYCLE HANDOFF — Música continua al minimizar
-  // =======================================================
-
-  @override
-void didChangeAppLifecycleState(AppLifecycleState state) {
-  if (!_isLocalMode || _currentTrack == null) return;
-  
-  if (state == AppLifecycleState.resumed && _isBackgroundAudioActive) {
-    if (_videoFondoActivo) {
-      _transitionToForegroundVideo();
-    }
-  } else if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
-    if (_isPlayingMusic && !_isBackgroundAudioActive) {
-      _transitionToBackgroundAudio();
-    }
-  }
-}
-
+  // MODO LOCAL: el YoutubeAudioHandler es la única fuente de sonido y la UI
+  // solo refleja su estado (BUG-02, BUG-04). Ya no hay cambio de motor al
+  // minimizar: el mismo reproductor sigue sonando en segundo plano.
   // =======================================================
 
   void _setupAudioHandlerCallbacks() {
-    if (_audioHandler != null && _audioHandler is AudioPlayerHandler) {
-      final playerHandler = _audioHandler as AudioPlayerHandler;
-      playerHandler.setCallbacks(
-        onNext: () => nextTrack(),
-        onPrevious: () => previousTrack(),
-        onStop: () {
-          _isBackgroundAudioActive = false;
+    final handler = _audioHandler;
+    if (handler == null) return;
+    handler.setCallbacks(
+      onNext: () => nextTrack(),
+      onPrevious: () => previousTrack(),
+      onCompleted: _onTrackEnded,
+      onError: _onErrorReproduccionLocal,
+    );
+    _estadoHandlerSub = handler.playbackState.listen((estado) {
+      if (!_isLocalMode || estado.playing == _isPlayingMusic) return;
+      _isPlayingMusic = estado.playing;
+      notifyListeners();
+    });
+    // Notificación del modo remoto (FEAT-02): sus botones controlan la PC
+    handler.setRemoteCallback((accion, segundos) {
+      if (_isLocalMode || !isConnected) return;
+      switch (accion) {
+        case 'play':
+          _isPlayingMusic = true;
+          _socketService.resumeRemote();
           notifyListeners();
-        },
-      );
-
-      AudioService.position.listen((pos) {
-        if (_isBackgroundAudioActive && _isLocalMode && _isPlayingMusic) {
-          _currentTime = pos.inSeconds.toDouble();
-          notifyListeners();
-        }
-      });
-    }
-  }
-
-  // ---------------------------------------------------------------------------
-  // Inicia la preparación silenciosa del background player con un delay
-  // para no competir con la carga inicial del WebView
-  // ---------------------------------------------------------------------------
-  void _scheduleSilentPreparation(TrackInfo track) {
-    _prepareTimer?.cancel();
-    _prepareTimer = Timer(const Duration(milliseconds: 500), () {
-      // Solo preparamos si la canción sigue siendo la misma
-      if (_currentTrack?.videoId == track.videoId &&
-          _isLocalMode &&
-          _videoFondoActivo &&
-          !_isBackgroundAudioActive &&
-          _audioHandler is AudioPlayerHandler) {
-        debugPrint('[Lifecycle] Iniciando preparación silenciosa para ${track.videoId}...');
-        (_audioHandler as AudioPlayerHandler)
-            .prepareTrackSilently(track)
-            .catchError((e) {
-          debugPrint('[Lifecycle] Error en preparación silenciosa: $e');
-        });
+        case 'pause':
+          pauseMusic();
+        case 'next':
+          nextTrack();
+        case 'previous':
+          previousTrack();
+        case 'seek':
+          if (segundos != null) seekTo(segundos);
       }
     });
+    _progresoHandlerSub = handler.progreso.listen((p) {
+      if (!_isLocalMode) return;
+      final (tiempo, duracion) = p;
+      if (tiempo >= 3) _erroresSeguidos = 0; // la canción arrancó bien
+      _currentTime = tiempo;
+      if (duracion > 0) _totalDuration = duracion;
+      notifyListeners();
+    });
+  }
+
+  /// Video que no se puede reproducir (no permite incrustarse, no existe...):
+  /// se salta al siguiente. Tras 3 errores seguidos se pausa, para no recorrer
+  /// toda la cola si el problema es la red.
+  void _onErrorReproduccionLocal(String videoId, int codigo) {
+    if (!_isLocalMode) return;
+    _erroresSeguidos++;
+    debugPrint('[Local] Error $codigo con $videoId (seguidos: $_erroresSeguidos)');
+    if (_erroresSeguidos >= 3) {
+      _erroresSeguidos = 0;
+      _audioHandler?.pause();
+      return;
+    }
+    _avanzarOPausar();
+  }
+
+  /// Pasa a la siguiente canción; si no hay ninguna, pausa el motor (que
+  /// seguía marcado como "sonando" mientras se decidía).
+  void _avanzarOPausar() {
+    final antes = _currentTrack?.videoId;
+    nextTrack();
+    if (_isLocalMode && _currentTrack?.videoId == antes && _repeatMode != RepeatMode.single) {
+      _audioHandler?.pause();
+    }
   }
 
   Future<void> _cargarSettings() async {
@@ -423,6 +440,20 @@ void didChangeAppLifecycleState(AppLifecycleState state) {
     await connect(device.ip, port: device.port);
   }
 
+  /// Empareja con el QR de la PC: `playaudio://emparejar?ip=…&puerto=…&codigo=…`.
+  /// Devuelve `false` si el texto no es un QR de PlayAudio.
+  bool conectarDesdeQr(String texto) {
+    final uri = Uri.tryParse(texto.trim());
+    if (uri == null || uri.scheme != 'playaudio' || uri.host != 'emparejar') return false;
+    final ip = uri.queryParameters['ip'];
+    final codigo = uri.queryParameters['codigo'];
+    final puerto = int.tryParse(uri.queryParameters['puerto'] ?? '') ?? kPcDefaultPort;
+    if (ip == null || ip.isEmpty || codigo == null || codigo.isEmpty) return false;
+    _codigoPendiente = codigo;
+    connect(ip, port: puerto);
+    return true;
+  }
+
   /// Conecta a partir de lo que el usuario escribió: "192.168.1.10" o "192.168.1.10:47778".
   Future<void> connectFromInput(String input) async {
     final texto = input.trim();
@@ -449,13 +480,7 @@ void didChangeAppLifecycleState(AppLifecycleState state) {
       _status = ConnectionStatus.waitingForApproval;
       notifyListeners();
 
-      String deviceName = 'Movil Flutter';
-      try {
-        deviceName = Platform.localHostname;
-      } catch (e) {}
-      _ultimoNombreDispositivo = deviceName;
-
-      _socketService.requestPairing(deviceName);
+      // El PAIR_REQUEST ya lo envía onConnectionChange al abrir el socket
       saveSettings(ip, port);
 
       Future.delayed(const Duration(milliseconds: 500), () {
@@ -463,8 +488,6 @@ void didChangeAppLifecycleState(AppLifecycleState state) {
             _status == ConnectionStatus.connected) {
           // Usar API centralizada: pedir cola+sugeridas de la PC
           _socketService.getQueueAndSuggestions();
-          _syncSettings();
-          _syncPlaybackSettingsToPC();
         }
       });
     } catch (e) {
@@ -473,82 +496,126 @@ void didChangeAppLifecycleState(AppLifecycleState state) {
     }
   }
 
+  // =======================================================
+  // PASAR LA MÚSICA ENTRE TELÉFONO Y PC (FEAT-01)
+  // =======================================================
+
+  Map<String, dynamic>? _traspasoPendiente;
+  Timer? _traspasoTimer;
+
+  Map<String, dynamic> _pistaAJson(TrackInfo t) => {
+        'videoId': t.videoId,
+        'title': t.title,
+        'author': t.author,
+        'thumbnailUrl': t.thumbnailUrl,
+        'url': t.url,
+        'duration': t.duration?.inSeconds,
+      };
+
+  /// Pasa la música del teléfono a la última PC usada: cola desde la canción
+  /// actual y el segundo en que va. El teléfono sigue sonando hasta que la PC
+  /// acepta; si no acepta, todo sigue igual. Devuelve un error o `null`.
+  Future<String?> enviarSesionAPc() async {
+    final pista = _currentTrack;
+    if (!_isLocalMode || pista == null) return 'No hay música sonando en el teléfono';
+    final prefs = await SharedPreferences.getInstance();
+    final ip = prefs.getString('last_ip');
+    final puerto = prefs.getInt('last_port') ?? kPcDefaultPort;
+    if (ip == null || ip.isEmpty || ip == 'local') {
+      return 'Conecta la PC una vez desde el inicio para poder enviarle la música';
+    }
+    final desde = (_currentIndex >= 0 && _currentIndex < _queue.length)
+        ? _currentIndex
+        : _queue.indexWhere((t) => t.videoId == pista.videoId);
+    final pistas = desde >= 0 ? _queue.sublist(desde) : [pista];
+    _traspasoPendiente = {
+      'tracks': pistas.map(_pistaAJson).toList(),
+      'position': _currentTime,
+    };
+    _traspasoTimer?.cancel();
+    _traspasoTimer = Timer(const Duration(seconds: 25), _cancelarTraspaso);
+    await connect(ip, port: puerto);
+    if (_traspasoPendiente != null && _status == ConnectionStatus.disconnected) {
+      _cancelarTraspaso();
+      return 'No se pudo conectar con la PC ($ip)';
+    }
+    return null;
+  }
+
+  void _completarTraspaso() {
+    final traspaso = _traspasoPendiente;
+    _traspasoPendiente = null;
+    _traspasoTimer?.cancel();
+    if (traspaso == null) return;
+    _isLocalMode = false;
+    _yaEmparejadoEnSesion = true;
+    _audioHandler?.stop(); // el teléfono deja de sonar
+    _socketService.transferSession(
+      List<Map<String, dynamic>>.from(traspaso['tracks'] as List),
+      (traspaso['position'] as num).toDouble(),
+    );
+    notifyListeners();
+  }
+
+  /// La PC no aceptó a tiempo: se suelta la conexión y la música sigue en el teléfono.
+  void _cancelarTraspaso() {
+    if (_traspasoPendiente == null) return;
+    _traspasoPendiente = null;
+    _traspasoTimer?.cancel();
+    if (!_isLocalMode) return;
+    _socketService.disconnect();
+    _status = ConnectionStatus.connected;
+    _ip = 'local';
+    notifyListeners();
+  }
+
+  /// Trae la música de la PC al teléfono: pausa la PC, pasa a modo local y
+  /// sigue en el mismo segundo. Devuelve un error o `null`.
+  String? traerSesionDelPc() {
+    if (_isLocalMode || !isConnected) return 'No hay conexión con la PC';
+    final desde = (_currentIndex >= 0 && _currentIndex < _queue.length) ? _currentIndex : -1;
+    final pistas = desde >= 0
+        ? _queue.sublist(desde)
+        : (_currentTrack != null ? [_currentTrack!] : <TrackInfo>[]);
+    if (pistas.isEmpty) return 'La PC no está reproduciendo nada';
+    final posicion = _currentTime;
+    _socketService.pauseMusic();
+    _audioHandler?.salirModoRemoto();
+    _isLocalMode = true;
+    _ip = 'local';
+    _status = ConnectionStatus.connected;
+    _socketService.disconnect();
+    _queue = List.of(pistas);
+    _currentIndex = 0;
+    playTrack(pistas.first, inicio: posicion);
+    return null;
+  }
+
+  /// Refleja en la notificación lo que suena en la PC (modo remoto, FEAT-02).
+  void _actualizarNotificacionRemota() {
+    final pista = _currentTrack;
+    if (_isLocalMode || !isConnected || pista == null) return;
+    _audioHandler?.mostrarEstadoPc(
+      videoId: pista.videoId,
+      titulo: _currentVideoTitle.isNotEmpty ? _currentVideoTitle : pista.title,
+      autor: pista.author,
+      miniatura: _currentVideoThumbnail.isNotEmpty ? _currentVideoThumbnail : pista.thumbnailUrl,
+      tiempo: _currentTime,
+      duracion: _totalDuration,
+      sonando: _isPlayingMusic,
+      appEnPrimerPlano: WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
+    );
+  }
+
   void enableLocalMode() {
+    _audioHandler?.salirModoRemoto();
     _isLocalMode = true;
     _status = ConnectionStatus.connected;
     _ip = 'local';
-    _initLocalPlayer();
     notifyListeners();
     navigatorKey.currentState?.pushReplacement(
       MaterialPageRoute(builder: (_) => const MusicScreen()),
     );
-  }
-
-  void _initLocalPlayer() {
-    _localPlayerController = YoutubePlayerController(
-      initialVideoId: '',
-      flags: const YoutubePlayerFlags(
-        autoPlay: true,
-        mute: false,
-        enableCaption: false,
-        hideControls: true,
-        hideThumbnail: true,
-        forceHD: true,
-      ),
-    );
-  }
-
-  void actualizarProgresoDesdeLocal(double posicion, double duracion) {
-    if (!_isLocalMode || _isBackgroundAudioActive) return;
-
-    _currentTime = posicion;
-    _totalDuration = duracion;
-
-    if (_mixMode && _queue.length > 1) {
-      final restante = _totalDuration - _currentTime;
-      if (restante <= _mixTransitionDuration &&
-          restante > 0 &&
-          _currentIndex < _queue.length - 1) {
-        nextTrack();
-      }
-    }
-    notifyListeners();
-  }
-
-  void pauseLocalPlayer() {
-    if (_isBackgroundAudioActive) {
-      pauseBackgroundAudio();
-    } else {
-      _localPlayerController?.pause();
-      _isPlayingMusic = false;
-      notifyListeners();
-    }
-  }
-
-  void playLocalPlayer() {
-    if (_isBackgroundAudioActive) {
-      resumeBackgroundAudio();
-    } else {
-      _localPlayerController?.play();
-      _isPlayingMusic = true;
-      notifyListeners();
-    }
-  }
-
-  void setPlayingState(bool isPlaying) {
-    if (!_isLocalMode) return;
-    _isPlayingMusic = isPlaying;
-    notifyListeners();
-  }
-
-  void seekLocalPlayer(double seconds) {
-    if (_isBackgroundAudioActive) {
-      _audioHandler?.seek(Duration(seconds: seconds.round()));
-    } else {
-      _localPlayerController?.seekTo(Duration(seconds: seconds.round()));
-    }
-    _currentTime = seconds;
-    notifyListeners();
   }
 
   void disableLocalMode() {
@@ -560,8 +627,7 @@ void didChangeAppLifecycleState(AppLifecycleState state) {
     _isPlayingMusic = false;
     _currentTime = 0;
     _totalDuration = 0;
-    _prepareTimer?.cancel();
-    stopBackgroundAudio();
+    _audioHandler?.stop();
     notifyListeners();
 
     navigatorKey.currentState?.pushAndRemoveUntil(
@@ -580,13 +646,78 @@ void didChangeAppLifecycleState(AppLifecycleState state) {
     _isPlayingMusic = false;
     _currentTime = 0;
     _totalDuration = 0;
-    _prepareTimer?.cancel();
-    stopBackgroundAudio();
+    _audioHandler?.salirModoRemoto();
+    _audioHandler?.stop();
     _socketService.disconnect();
     
     // Solo notifica al arbol de widgets, pero no hace push a home
     // Dejando que el boton "Atrás" de la UI maneje su propia transición
     notifyListeners();
+  }
+
+  // =======================================================
+  // ESTADO QUE ENVÍA LA PC (modo remoto)
+  // =======================================================
+
+  /// Última revisión de STATE_SNAPSHOT aplicada; se reinicia al emparejar.
+  int _ultimaRevisionPc = 0;
+
+  /// Si ya se navegó a la pantalla de música en esta sesión (BUG-14).
+  bool _yaEmparejadoEnSesion = false;
+
+  List<TrackInfo> _pistasDesdeJson(List<dynamic> items) => items
+      .map((item) => TrackInfo(
+            videoId: item['videoId'] ?? '',
+            title: item['title'] ?? '',
+            author: item['author'] ?? '',
+            thumbnailUrl: item['thumbnailUrl'] ?? '',
+            url: item['url'] ?? '',
+            duration: item['duration'] is num
+                ? Duration(seconds: (item['duration'] as num).toInt())
+                : null,
+          ))
+      .toList();
+
+  void _aplicarColaPc(dynamic cola, dynamic indice) {
+    if (cola is! List) return;
+    _queue = _pistasDesdeJson(cola);
+    final pcIndex = (indice as num?)?.toInt() ?? -1;
+    if (pcIndex >= 0 && pcIndex < _queue.length) {
+      _currentIndex = pcIndex;
+    } else if (_currentTrack == null && _queue.isNotEmpty) {
+      _currentIndex = 0;
+    }
+  }
+
+  void _aplicarSugeridasPc(dynamic sugeridas) {
+    if (sugeridas is! List) return;
+    _suggestedTracks = _pistasDesdeJson(sugeridas);
+  }
+
+  void _aplicarAjustesPc(dynamic settings, dynamic autoplay) {
+    if (settings is Map) {
+      if (settings['mixMode'] != null) _mixMode = settings['mixMode'];
+      if (settings['skipSilence'] != null) _skipSilence = settings['skipSilence'];
+      if (settings['audioQuality'] != null) _audioQuality = settings['audioQuality'];
+      if (settings['mixTransitionDuration'] != null) {
+        _mixTransitionDuration = settings['mixTransitionDuration'];
+      }
+      if (settings['equalizerBands'] is List) {
+        _equalizerBands = (settings['equalizerBands'] as List)
+            .map((e) => (e as num).toDouble())
+            .toList();
+      }
+      final rm = settings['repeatMode'];
+      if (rm != null) {
+        _repeatMode = switch (rm) {
+          'single' => RepeatMode.single,
+          'all' || 'list' => RepeatMode.list,
+          _ => RepeatMode.off,
+        };
+      }
+    }
+    if (autoplay is bool) _autoplaySugeridas = autoplay;
+    _guardarSettings();
   }
 
   void _onDataReceived(dynamic data) {
@@ -596,12 +727,42 @@ void didChangeAppLifecycleState(AppLifecycleState state) {
       notifyListeners();
     } else if (data['type'] == 'PAIR_ACCEPTED') {
       _status = ConnectionStatus.connected;
+      _ultimaRevisionPc = 0;
+      _codigoPendiente = null;
+      final token = data['token'];
+      if (token is String && token.isNotEmpty && token != _tokenPc) {
+        _tokenPc = token;
+        SharedPreferences.getInstance().then((p) => p.setString('token_pc', token));
+      }
       notifyListeners();
-      // Ya NO enviamos configuracion desde el telefono: esperamos el SYNC_ALL_SETTINGS de la PC
-      navigatorKey.currentState?.pushReplacement(
-        MaterialPageRoute(builder: (_) => const MusicScreen()),
-      );
+      // MEJ-23: avisar si la PC usa un protocolo más viejo
+      final versionPc = (data['protocolVersion'] as num?)?.toInt() ?? 1;
+      if (versionPc < kProtocolVersion) {
+        final ctx = navigatorKey.currentContext;
+        if (ctx != null) {
+          ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(
+            content: Text('La app de la PC es antigua: actualízala para que todo funcione.'),
+          ));
+        }
+      }
+      // Traspaso desde el teléfono: ahora que la PC aceptó, se le pasa la música
+      if (_traspasoPendiente != null) {
+        _completarTraspaso();
+        return;
+      }
+      // Solo la primera vez: en una reconexión el usuario sigue donde estaba (BUG-14)
+      if (!_yaEmparejadoEnSesion) {
+        _yaEmparejadoEnSesion = true;
+        navigatorKey.currentState?.pushReplacement(
+          MaterialPageRoute(builder: (_) => const MusicScreen()),
+        );
+      }
     } else if (data['type'] == 'PAIR_REJECTED') {
+      if (_traspasoPendiente != null) {
+        _cancelarTraspaso();
+        return;
+      }
+      _codigoPendiente = null;
       _status = ConnectionStatus.rejected;
       notifyListeners();
       _socketService.disconnect();
@@ -664,32 +825,21 @@ void didChangeAppLifecycleState(AppLifecycleState state) {
       if (data['isPlaying'] != null) {
         _isPlayingMusic = data['isPlaying'] as bool;
       }
+      _actualizarNotificacionRemota();
+      notifyListeners();
+    } else if (data['type'] == 'STATE_SNAPSHOT') {
+      // Estado completo de la PC (MEJ-18). `rev` descarta mensajes atrasados.
+      final rev = (data['rev'] as num?)?.toInt() ?? 0;
+      if (rev != 0 && rev <= _ultimaRevisionPc) return;
+      _ultimaRevisionPc = rev;
+      _aplicarColaPc(data['queue'], data['currentIndex']);
+      _aplicarSugeridasPc(data['suggestedTracks']);
+      _aplicarAjustesPc(data['playbackSettings'], data['autoplaySugeridas']);
       notifyListeners();
     } else if (data['type'] == 'SYNC_ALL_SETTINGS') {
-      if (data['playbackSettings'] != null) {
-        final settings = data['playbackSettings'];
-        if (settings['mixMode'] != null) _mixMode = settings['mixMode'];
-        if (settings['skipSilence'] != null) _skipSilence = settings['skipSilence'];
-        if (settings['audioQuality'] != null) _audioQuality = settings['audioQuality'];
-        if (settings['mixTransitionDuration'] != null) _mixTransitionDuration = settings['mixTransitionDuration'];
-        
-        if (settings['equalizerBands'] != null) {
-          List<dynamic> list = settings['equalizerBands'];
-          _equalizerBands = list.map((e) => (e as num).toDouble()).toList();
-        }
-        
-        if (settings['repeatMode'] != null) {
-          String rm = settings['repeatMode'];
-          if (rm == 'single') _repeatMode = RepeatMode.single;
-          else if (rm == 'all') _repeatMode = RepeatMode.list;
-          else _repeatMode = RepeatMode.off;
-        }
-      }
-      if (data['autoplaySugeridas'] != null) {
-        _autoplaySugeridas = data['autoplaySugeridas'];
-      }
+      // Compatibilidad con PC sin actualizar
+      _aplicarAjustesPc(data['playbackSettings'], data['autoplaySugeridas']);
       notifyListeners();
-      _guardarSettings();
     } else if (data['type'] == 'MUSIC_ENDED') {
       // En modo remoto la PC avanza en la cola automaticamente
       // Solo actualizamos UI si no estamos conectados
@@ -706,71 +856,19 @@ void didChangeAppLifecycleState(AppLifecycleState state) {
         if (!isConnected) _syncQueue();
       }
       notifyListeners();
-    } else if (data['type'] == 'RESTORE_QUEUE' || data['type'] == 'SYNC_QUEUE_FROM_PC') {
-      if (data['queue'] != null) {
-        final List<dynamic> remoteQueue = data['queue'];
-        _queue = remoteQueue
-            .map((item) => TrackInfo(
-                  videoId: item['videoId'] ?? '',
-                  title: item['title'] ?? '',
-                  author: item['author'] ?? '',
-                  thumbnailUrl: item['thumbnailUrl'] ?? '',
-                  url: item['url'] ?? '',
-                  duration: item['duration'] != null
-                      ? Duration(seconds: (item['duration'] as num).toInt())
-                      : null,
-                ))
-            .toList();
-        if (_currentTrack == null && _queue.isNotEmpty) {
-          _currentIndex = 0;
-        }
-        notifyListeners();
-      }
-    } else if (data['type'] == 'QUEUE_AND_SUGGESTIONS_UPDATE') {
-      // La PC envia cola + sugeridas actualizadas
-      if (data['queue'] != null) {
-        final List<dynamic> remoteQueue = data['queue'];
-        _queue = remoteQueue.map((item) => TrackInfo(
-          videoId: item['videoId'] ?? '',
-          title: item['title'] ?? '',
-          author: item['author'] ?? '',
-          thumbnailUrl: item['thumbnailUrl'] ?? '',
-          url: item['url'] ?? '',
-          duration: item['duration'] != null
-              ? Duration(seconds: (item['duration'] as num).toInt())
-              : null,
-        )).toList();
-        final pcIndex = (data['currentIndex'] as num?)?.toInt() ?? -1;
-        if (pcIndex >= 0 && pcIndex < _queue.length) _currentIndex = pcIndex;
-      }
-      if (data['suggestedTracks'] != null) {
-        final List<dynamic> remoteSugs = data['suggestedTracks'];
-        _suggestedTracks = remoteSugs.map((item) => TrackInfo(
-          videoId: item['videoId'] ?? '',
-          title: item['title'] ?? '',
-          author: item['author'] ?? '',
-          thumbnailUrl: item['thumbnailUrl'] ?? '',
-          url: item['url'] ?? '',
-        )).toList();
-      }
+    } else if (data['type'] == 'RESTORE_QUEUE' ||
+        data['type'] == 'SYNC_QUEUE_FROM_PC' ||
+        data['type'] == 'QUEUE_AND_SUGGESTIONS_UPDATE' ||
+        data['type'] == 'SUGGESTIONS_UPDATE') {
+      // Compatibilidad con PC sin actualizar
+      if (data['queue'] != null) _aplicarColaPc(data['queue'], data['currentIndex']);
+      _aplicarSugeridasPc(data['suggestedTracks']);
       if (data['autoplaySugeridas'] != null) {
         _autoplaySugeridas = data['autoplaySugeridas'] as bool;
       }
       notifyListeners();
-    } else if (data['type'] == 'SUGGESTIONS_UPDATE') {
-      // La PC genero nuevas sugeridas
-      if (data['suggestedTracks'] != null) {
-        final List<dynamic> remoteSugs = data['suggestedTracks'];
-        _suggestedTracks = remoteSugs.map((item) => TrackInfo(
-          videoId: item['videoId'] ?? '',
-          title: item['title'] ?? '',
-          author: item['author'] ?? '',
-          thumbnailUrl: item['thumbnailUrl'] ?? '',
-          url: item['url'] ?? '',
-        )).toList();
-        notifyListeners();
-      }
     } else if (data['type'] == 'FORCE_DISCONNECT') {
+      _audioHandler?.salirModoRemoto();
       _socketService.disconnect();
       _status = ConnectionStatus.disconnected;
       _queue.clear();
@@ -827,6 +925,10 @@ void solicitarColaYSugeridas() {
   void setVolume(double value) {
     _volume = value;
     notifyListeners();
+    if (_isLocalMode) {
+      _audioHandler?.volumen(value.toInt());
+      return;
+    }
     _executeWhenConnected(() => _socketService.setVolume(value.toInt()));
   }
 
@@ -1003,6 +1105,12 @@ void solicitarColaYSugeridas() {
 
   void addPlaylistToQueue(List<TrackInfo> tracks) {
     if (tracks.isEmpty) return;
+    if (!_isLocalMode && isConnected) {
+      for (final t in tracks) {
+        addToQueue(t);
+      }
+      return;
+    }
     for (final t in tracks) {
       _queue.add(TrackInfo(
           videoId: t.videoId,
@@ -1040,7 +1148,7 @@ void solicitarColaYSugeridas() {
   _syncQueue();
 }
 
-  void playTrack(TrackInfo track, {bool addToQueueIfPlaying = false}) {
+  void playTrack(TrackInfo track, {bool addToQueueIfPlaying = false, double inicio = 0}) {
   // Modo remoto: delegar todo a la PC
   if (!_isLocalMode && isConnected) {
     final trackMap = {
@@ -1094,7 +1202,7 @@ void solicitarColaYSugeridas() {
 
     _currentVideoTitle = track.title;
     _currentVideoThumbnail = track.thumbnailUrl;
-    _currentTime = 0;
+    _currentTime = inicio;
     _totalDuration = 0;
 
     final idx = _queue.indexWhere((t) => t.videoId == track.videoId);
@@ -1108,24 +1216,7 @@ void solicitarColaYSugeridas() {
     _agregarAlHistorial(track);
 
     if (_isLocalMode) {
-      if (_videoFondoActivo) {
-        // Modo con video de fondo (WebView reproduce, just_audio en espera)
-        _isBackgroundAudioActive = false;
-
-        // Invalidar preparación anterior si era de otra canción
-        if (_audioHandler is AudioPlayerHandler) {
-          (_audioHandler as AudioPlayerHandler).invalidatePreload();
-        }
-
-        // Programar la preparación silenciosa del background player
-        // Se hace con delay para no competir con la carga del WebView
-        _scheduleSilentPreparation(track);
-      } else {
-        // Modo ahorro de batería: solo just_audio, sin WebView
-        _prepareTimer?.cancel();
-        _localPlayerController?.pause();
-        _playInBackground(track);
-      }
+      _audioHandler?.reproducir(track, inicio: inicio);
     }
 
     _syncQueue();
@@ -1140,109 +1231,6 @@ void solicitarColaYSugeridas() {
     _consultarValoracion(track.videoId);
     _ensureQueueBuffer();
 }
-
-  // ---------------------------------------------------------------------------
-  // HANDOFF A BACKGROUND
-  // WebView se pausa, just_audio toma el relevo.
-  // Si el player ya estaba preparado, el handoff es instantáneo.
-  // ---------------------------------------------------------------------------
-  Future<void> _transitionToBackgroundAudio() async {
-    debugPrint('[Lifecycle] Transfiriendo a just_audio (Background)');
-    final track = _currentTrack;
-    if (track == null) return;
-
-    final startPosition = Duration(seconds: _currentTime.toInt());
-
-    // Silenciamos el WebView primero
-    _localPlayerController?.pause();
-    _isBackgroundAudioActive = true;
-    _isPlayingMusic = true;
-    notifyListeners();
-
-    if (_audioHandler is AudioPlayerHandler) {
-      final handler = _audioHandler as AudioPlayerHandler;
-      // Usamos unawaited/.catchError para no bloquear el thread de Android
-      handler.resumeOrPlayTrack(track, startPosition).catchError((e) {
-        debugPrint('[Lifecycle] Error en handoff a background: $e');
-        _isBackgroundAudioActive = false;
-        notifyListeners();
-      });
-    }
-  }
-
-  // ---------------------------------------------------------------------------
-  // HANDOFF A FOREGROUND
-  // just_audio se pausa, WebView retoma desde la posición actual.
-  // ---------------------------------------------------------------------------
-  Future<void> _transitionToForegroundVideo() async {
-    debugPrint('[Lifecycle] Transfiriendo a WebView (Foreground)');
-    final currentPos = _currentTime;
-
-    _isBackgroundAudioActive = false;
-
-    if (_audioHandler != null) {
-      await _audioHandler!.pause();
-    }
-
-    _localPlayerController?.seekTo(Duration(seconds: currentPos.toInt()));
-    _localPlayerController?.play();
-
-    // Reprogramar la preparación silenciosa para el próximo background
-    if (_currentTrack != null) {
-      _scheduleSilentPreparation(_currentTrack!);
-    }
-  }
-
-  // ---------------------------------------------------------------------------
-  // Modo solo just_audio (videoFondoActivo = false)
-  // ---------------------------------------------------------------------------
-  Future<void> _playInBackground(TrackInfo track,
-      {Duration startPosition = Duration.zero}) async {
-    debugPrint('[BackgroundAudio] Iniciando just_audio en modo directo...');
-
-    if (_audioHandler != null && _audioHandler is AudioPlayerHandler) {
-      final playerHandler = _audioHandler as AudioPlayerHandler;
-      try {
-        await playerHandler.playTrack(track, track.videoId);
-        if (startPosition > Duration.zero) {
-          await _audioHandler!.seek(startPosition);
-        }
-        await playerHandler.setVolume(_volume / 100);
-        _isBackgroundAudioActive = true;
-        _isPlayingMusic = true;
-        notifyListeners();
-        debugPrint('[BackgroundAudio] Reproduciendo en modo directo.');
-      } catch (e) {
-        debugPrint('[BackgroundAudio] ERROR: $e');
-        _isBackgroundAudioActive = false;
-        notifyListeners();
-      }
-    }
-  }
-
-  Future<void> pauseBackgroundAudio() async {
-    if (_audioHandler != null) {
-      await _audioHandler!.pause();
-      _isPlayingMusic = false;
-      notifyListeners();
-    }
-  }
-
-  Future<void> resumeBackgroundAudio() async {
-    if (_audioHandler != null) {
-      await _audioHandler!.play();
-      _isPlayingMusic = true;
-      notifyListeners();
-    }
-  }
-
-  Future<void> stopBackgroundAudio() async {
-    if (_audioHandler != null) {
-      await _audioHandler!.stop();
-      _isBackgroundAudioActive = false;
-      notifyListeners();
-    }
-  }
 
   Future<void> _fetchLyricsIfNeeded(String title, String author) async {
     final key = '$title-$author';
@@ -1268,11 +1256,7 @@ void solicitarColaYSugeridas() {
     _totalDuration = 0;
     notifyListeners();
     if (_isLocalMode && _currentTrack != null) {
-      if (_isBackgroundAudioActive) {
-        resumeBackgroundAudio();
-      } else {
-        _localPlayerController?.load(_currentTrack!.videoId);
-      }
+      _audioHandler?.play();
     } else {
       _executeWhenConnected(() => _socketService.playMusic(videoUrl));
     }
@@ -1282,7 +1266,7 @@ void solicitarColaYSugeridas() {
     _isPlayingMusic = false;
     notifyListeners();
     if (_isLocalMode) {
-      pauseLocalPlayer();
+      _audioHandler?.pause();
     } else {
       _executeWhenConnected(() => _socketService.pauseMusic());
     }
@@ -1296,13 +1280,10 @@ void solicitarColaYSugeridas() {
         _isPlayingMusic = true;
         notifyListeners();
         if (_isLocalMode) {
-          playLocalPlayer();
+          _audioHandler?.play();
         } else {
-          String urlConTiempo = _currentTrack!.url;
-          if (_currentTime > 0) {
-            urlConTiempo = '${_currentTrack!.url}#t=${_currentTime.round()}';
-          }
-          _socketService.playMusic(urlConTiempo);
+          // Reanudar sin recargar el video (antes MUSIC_PLAY con #t=, BUG-08)
+          _socketService.resumeRemote();
         }
       } else if (isConnected && !_isLocalMode) {
         _socketService.requestCurrentState();
@@ -1311,6 +1292,11 @@ void solicitarColaYSugeridas() {
   }
 
   void nextTrack() {
+    // En remoto la PC decide cuál es la siguiente (cola, repetición, sugeridas)
+    if (!_isLocalMode && isConnected) {
+      _socketService.nextRemote();
+      return;
+    }
     if (_queue.isEmpty && _suggestedTracks.isEmpty) return;
     if (_repeatMode == RepeatMode.single) {
       if (_currentTrack != null) playTrack(_currentTrack!);
@@ -1333,6 +1319,10 @@ void solicitarColaYSugeridas() {
   }
 
   void previousTrack() {
+    if (!_isLocalMode && isConnected) {
+      _socketService.previousRemote();
+      return;
+    }
     if (_queue.isEmpty) return;
     if (_currentTime > 3) {
       seekTo(0);
@@ -1351,7 +1341,7 @@ void solicitarColaYSugeridas() {
     _currentTime = seconds;
     notifyListeners();
     if (_isLocalMode) {
-      seekLocalPlayer(seconds);
+      _audioHandler?.seek(Duration(milliseconds: (seconds * 1000).round()));
     } else {
       _executeWhenConnected(() => _socketService.seekTo(seconds));
     }
@@ -1442,7 +1432,7 @@ void clearQueue() {
   _currentTrack = null;
   _isPlayingMusic = false;
   if (_isLocalMode) {
-    pauseLocalPlayer();
+    _audioHandler?.pause();
     _syncQueue();
   }
   notifyListeners();
@@ -1451,7 +1441,8 @@ void clearQueue() {
   void reorderQueue(int oldIndex, int newIndex) {
   // Modo remoto: reordenar en la PC
   if (!_isLocalMode && isConnected) {
-    _socketService.reorderQueueRemote(oldIndex, newIndex);
+    final destino = oldIndex < newIndex ? newIndex - 1 : newIndex;
+    _socketService.reorderQueueRemote(oldIndex, destino);
     return;
   }
 
@@ -1483,39 +1474,15 @@ void clearQueue() {
   }
 }
 
+  /// Fin de la canción en modo local (lo avisa el motor). El modo mezcla no
+  /// aplica aquí: el crossfade solo existe en la PC (BUG-17).
   void _onTrackEnded() {
-    if (_mixMode) {
-      final haySiguiente = _currentIndex < _queue.length - 1;
-      if (!haySiguiente && _autoplaySugeridas && _suggestedTracks.isNotEmpty) {
-        for (final track in _suggestedTracks) {
-          _queue.add(track);
-        }
-        _currentIndex = 0;
-        notifyListeners();
-        _syncQueue();
-      }
+    if (!_isLocalMode) return;
+    if (_repeatMode == RepeatMode.single && _currentTrack != null) {
+      playTrack(_currentTrack!);
       return;
     }
-
-    if (_repeatMode == RepeatMode.single && _currentTrack != null) {
-      _currentTime = 0;
-      _isPlayingMusic = true;
-      notifyListeners();
-      
-      if (_isLocalMode) {
-        // En modo local la pantalla localPlayer debe encargarse del seekTo(0) e iniciar.
-        // Simulamos un playTrack(mismo track) para forzar su recarga o el seekTo.
-        playTrack(_currentTrack!);
-      } else {
-        _socketService.playMusic(_currentTrack!.url);
-      }
-    } else {
-      nextTrack();
-    }
-  }
-
-  void handleTrackEnded() {
-    _onTrackEnded();
+    _avanzarOPausar();
   }
 
   void setMusicVolume(double value) {
@@ -1757,10 +1724,17 @@ void clearQueue() {
         _currentTrack?.videoId == videoId;
   }
 
+  /// Nombre del modo de repetición que entiende la PC (BUG-11).
+  String _repeatModeParaPc() => switch (_repeatMode) {
+        RepeatMode.off => 'none',
+        RepeatMode.list => 'all',
+        RepeatMode.single => 'single',
+      };
+
   void _syncSettings() {
     _executeWhenConnected(() {
       _socketService.syncSettings(
-          _repeatMode.toString().split('.').last, _autoplaySugeridas);
+          _repeatModeParaPc(), _autoplaySugeridas);
     });
   }
 
@@ -1772,7 +1746,7 @@ void clearQueue() {
                 'title': t.title,
                 'author': t.author,
                 'thumbnailUrl': t.thumbnailUrl,
-                'duration': t.duration,
+                'duration': t.duration?.inSeconds,
                 'url': t.url,
               }).toList();
       _socketService.syncSuggestions(suggestionsData);
@@ -1796,7 +1770,7 @@ void clearQueue() {
                 'author': t.author,
                 'thumbnailUrl': t.thumbnailUrl,
                 'url': t.url,
-                'duration': t.duration,
+                'duration': t.duration?.inSeconds,
               })
           .toList();
       _socketService.syncQueue(queueData);

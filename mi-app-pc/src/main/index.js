@@ -9,6 +9,13 @@ import dgram from 'dgram'
 import fs from 'fs'
 import path from 'path'
 import http from 'http'
+import crypto from 'crypto'
+import {
+  iniciarControlesSistema,
+  registrarAtajos,
+  actualizarCancionEnBandeja,
+  cerrarControlesSistema
+} from './controles_sistema'
 
 
 
@@ -28,8 +35,16 @@ let playbackSettings = {
   skipSilence: false,
   mixMode: false,
   mixTransitionDuration: 5,
-  equalizerBands: [0,0,0,0,0,0,0,0,0,0]
+  equalizerBands: [0,0,0,0,0,0,0,0,0,0],
+  // FEAT-03: teclas multimedia globales e inicio con Windows
+  teclasMultimedia: true,
+  iniciarConWindows: false
 }
+
+// Cerrar la ventana la oculta en la bandeja; solo "Salir" cierra la app
+let saliendo = false
+// Arranque automatico con Windows: empieza oculta en la bandeja
+const iniciarOculta = process.argv.includes('--oculta')
 let TRUSTED_FILE = ''
 let SETTINGS_FILE = '' // Archivo para guardar playbackSettings
 
@@ -60,6 +75,13 @@ function inicializarRutas() {
   }
 }
 
+// El teléfono usaba off/list/single; la PC, none/all/single (BUG-11)
+function normalizarRepeticion(modo) {
+  if (modo === 'off') return 'none'
+  if (modo === 'list') return 'all'
+  return modo === 'all' || modo === 'single' ? modo : 'none'
+}
+
 function cargarPlaybackSettings() {
   if (!SETTINGS_FILE) inicializarRutas()
   try {
@@ -67,6 +89,7 @@ function cargarPlaybackSettings() {
       const data = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf-8'))
       // Fusionar para evitar que configuraciones faltantes rompan el objeto
       playbackSettings = { ...playbackSettings, ...data }
+      playbackSettings.repeatMode = normalizarRepeticion(playbackSettings.repeatMode)
       autoplaySugeridaActivo = playbackSettings.autoplay || false
     }
   } catch (e) {
@@ -190,6 +213,8 @@ function createWindow() {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: false,
       contextIsolation: true,
+      // La musica y el progreso siguen a ritmo normal con la ventana oculta
+      backgroundThrottling: false,
       webSecurity: false,
       webviewTag: true // Habilitar webview por si acaso
     }
@@ -203,9 +228,18 @@ function createWindow() {
   }
 
   win.on('ready-to-show', () => {
-    win.maximize()
-    win.show()
+    if (!iniciarOculta) {
+      win.maximize()
+      win.show()
+    }
     win.webContents.send('SET_IP', getLocalIP())
+  })
+
+  // Cerrar = ocultar en la bandeja, para seguir sonando y controlando mientras se juega
+  win.on('close', (e) => {
+    if (saliendo) return
+    e.preventDefault()
+    win.hide()
   })
 
   // Detectar minimizacion
@@ -243,6 +277,30 @@ app.whenReady().then(() => {
   console.log(`Dispositivos cargados: ${trustedDevices.length}`)
 
   iniciarServidores()
+
+  // Bandeja y atajos globales (FEAT-03)
+  iniciarControlesSistema({
+    icono: icon,
+    teclasMultimedia: playbackSettings.teclasMultimedia !== false,
+    acciones: {
+      alternar: () => mainWindow?.webContents.send('ALTERNAR_REPRODUCCION'),
+      siguiente: () => irASiguiente(),
+      anterior: () => irAAnterior(),
+      subirVolumen: () => mainWindow?.webContents.send('CAMBIAR_VOLUMEN_MUSICA', 10),
+      bajarVolumen: () => mainWindow?.webContents.send('CAMBIAR_VOLUMEN_MUSICA', -10),
+      mostrar: () => {
+        if (!mainWindow || mainWindow.isDestroyed()) return
+        if (mainWindow.isMinimized()) mainWindow.restore()
+        mainWindow.show()
+        mainWindow.focus()
+      },
+      salir: () => {
+        saliendo = true
+        app.quit()
+      }
+    }
+  })
+  aplicarInicioConWindows()
 
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
@@ -292,6 +350,17 @@ app.whenReady().then(() => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
 })
+
+app.on('will-quit', () => cerrarControlesSistema())
+
+// Solo en la app instalada: en desarrollo registraria el electron.exe de node_modules
+function aplicarInicioConWindows() {
+  if (!app.isPackaged) return
+  app.setLoginItemSettings({
+    openAtLogin: !!playbackSettings.iniciarConWindows,
+    args: ['--oculta']
+  })
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
@@ -402,14 +471,24 @@ function sendAppStatus() {
   }
 }
 
-// Enviar cola y sugeridas al movil conectado (o a un ws especifico)
+// Version del protocolo PC <-> telefono (MEJ-23). Subirla si cambian los mensajes.
+const PROTOCOL_VERSION = 2
+let revisionEstado = 0
+
+// Estado completo para el telefono en un solo mensaje (MEJ-18): cola, indice,
+// sugeridas y ajustes. La posicion va aparte en MUSIC_PROGRESS. `rev` crece con
+// cada envio para que el telefono descarte mensajes viejos.
 function enviarColaYSugeridas(wsCliente) {
+  revisionEstado++
   const mensaje = {
-    type: 'QUEUE_AND_SUGGESTIONS_UPDATE',
+    type: 'STATE_SNAPSHOT',
+    protocolVersion: PROTOCOL_VERSION,
+    rev: revisionEstado,
     queue: currentQueue,
-    suggestedTracks: suggestedTracks,
     currentIndex: currentTrackIndex,
-    autoplaySugeridas: autoplaySugeridaActivo
+    suggestedTracks: suggestedTracks,
+    autoplaySugeridas: autoplaySugeridaActivo,
+    playbackSettings
   }
   if (wsCliente) {
     if (wsCliente.readyState === 1) wsCliente.send(JSON.stringify(mensaje))
@@ -419,6 +498,39 @@ function enviarColaYSugeridas(wsCliente) {
 }
 
 // --- EMPAREJAMIENTO ---
+// Codigo de un solo uso que la PC muestra en un QR (FEAT-04). El telefono que
+// lo envia queda de confianza sin aviso y el codigo se renueva.
+const LETRAS_CODIGO = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+function generarCodigo() {
+  return [...crypto.randomBytes(6)].map((b) => LETRAS_CODIGO[b % LETRAS_CODIGO.length]).join('')
+}
+let codigoEmparejamiento = generarCodigo()
+
+function datosEmparejamiento() {
+  return { ip: getLocalIP(), puerto: WS_PORT, codigo: codigoEmparejamiento }
+}
+
+function renovarCodigo() {
+  codigoEmparejamiento = generarCodigo()
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('DATOS_EMPAREJAMIENTO', datosEmparejamiento())
+  }
+}
+
+// Marca un telefono como de confianza y devuelve su token: el telefono lo guarda
+// y lo presenta al reconectar, asi conocer su id no basta para suplantarlo.
+function confiarEnDispositivo(idTelefono, nombre) {
+  let entrada = trustedDevices.find((d) => d.id === idTelefono)
+  if (!entrada) {
+    entrada = { id: idTelefono, name: nombre, date: new Date().toISOString() }
+    trustedDevices.push(entrada)
+  }
+  if (!entrada.token) entrada.token = crypto.randomBytes(16).toString('hex')
+  entrada.name = nombre
+  guardarDispositivosConfianza(trustedDevices)
+  return entrada.token
+}
+
 let pendingPairRequests = new Map()
 
 function quitarSolicitudesPendientes(ws) {
@@ -429,16 +541,15 @@ function quitarSolicitudesPendientes(ws) {
 
 // Marca el socket como emparejado y le envia todo el estado actual: los pedidos
 // que el telefono hace mientras espera la aprobacion se ignoran.
-async function aceptarEmparejamiento(ws) {
+async function aceptarEmparejamiento(ws, token) {
   ws.isPaired = true
   quitarSolicitudesPendientes(ws)
 
-  ws.send(JSON.stringify({ type: 'PAIR_ACCEPTED' }))
   ws.send(
     JSON.stringify({
-      type: 'SYNC_ALL_SETTINGS',
-      playbackSettings,
-      autoplaySugeridas: autoplaySugeridaActivo
+      type: 'PAIR_ACCEPTED',
+      protocolVersion: PROTOCOL_VERSION,
+      ...(token ? { token } : {})
     })
   )
   enviarColaYSugeridas(ws)
@@ -465,8 +576,30 @@ function manejarSolicitudEmparejamiento(ws, data) {
   if (ws.isPaired) return
 
   const deviceName = String(data.deviceName || 'Dispositivo Desconocido')
-  if (trustedDevices.some((d) => d.name === deviceName)) {
-    aceptarEmparejamiento(ws)
+  if ((data.protocolVersion || 1) < PROTOCOL_VERSION) {
+    console.warn(`[WS] ${deviceName} usa el protocolo ${data.protocolVersion || 1}; conviene actualizar la app del telefono`)
+  }
+  // Identidad persistente que manda el telefono (BUG-10). Las entradas antiguas
+  // solo tienen nombre y valen unicamente para apps viejas que no envian id:
+  // en Android el nombre solia ser "localhost" para todos los telefonos.
+  const idTelefono = typeof data.deviceId === 'string' ? data.deviceId : ''
+  const token = typeof data.token === 'string' ? data.token : ''
+  const codigo = typeof data.codigo === 'string' ? data.codigo.trim().toUpperCase() : ''
+
+  // Escaneo del QR: codigo correcto -> de confianza al instante (FEAT-04)
+  if (idTelefono && codigo && codigo === codigoEmparejamiento) {
+    const nuevoToken = confiarEnDispositivo(idTelefono, deviceName)
+    renovarCodigo()
+    aceptarEmparejamiento(ws, nuevoToken)
+    return
+  }
+
+  // De confianza: por id, y si ya tiene token, el token tiene que coincidir
+  const entrada = idTelefono
+    ? trustedDevices.find((d) => d.id === idTelefono)
+    : trustedDevices.find((d) => !d.id && d.name === deviceName)
+  if (entrada && (!entrada.token || entrada.token === token)) {
+    aceptarEmparejamiento(ws, idTelefono ? confiarEnDispositivo(idTelefono, deviceName) : undefined)
     return
   }
 
@@ -475,8 +608,8 @@ function manejarSolicitudEmparejamiento(ws, data) {
     if (pendiente.ws === ws) return
   }
 
-  const deviceId = Math.random().toString(36).substring(7)
-  pendingPairRequests.set(deviceId, { ws, deviceName })
+  const deviceId = Math.random().toString(36).substring(7) // id de la solicitud
+  pendingPairRequests.set(deviceId, { ws, deviceName, idTelefono })
   if (mainWindow) {
     mainWindow.webContents.send('PAIR_REQUEST_UI', { deviceName, deviceId })
     if (mainWindow.isMinimized()) mainWindow.restore()
@@ -536,7 +669,7 @@ function manejarConexion(ws) {
         } else if (data.type === 'SYNC_SETTINGS') {
           playbackSettings = {
             ...playbackSettings,
-            repeatMode: data.repeatMode || 'none',
+            repeatMode: normalizarRepeticion(data.repeatMode),
             autoplay: data.autoplay || false
           }
           autoplaySugeridaActivo = playbackSettings.autoplay
@@ -544,7 +677,7 @@ function manejarConexion(ws) {
         } else if (data.type === 'SYNC_PLAYBACK_SETTINGS') {
           playbackSettings = {
             ...playbackSettings,
-            repeatMode: data.repeatMode || playbackSettings.repeatMode || 'none',
+            repeatMode: normalizarRepeticion(data.repeatMode || playbackSettings.repeatMode),
             audioQuality: data.audioQuality ?? playbackSettings.audioQuality,
             skipSilence: data.skipSilence ?? playbackSettings.skipSilence,
             mixMode: data.mixMode ?? playbackSettings.mixMode,
@@ -554,6 +687,7 @@ function manejarConexion(ws) {
           guardarPlaybackSettings()
           // Enviar al renderer
           if (mainWindow) mainWindow.webContents.send('PLAYBACK_SETTINGS', playbackSettings)
+          enviarColaYSugeridas(null)
           sendAppStatus()
        } else if (data.type === 'GET_QUEUE') {
          ws.send(JSON.stringify({ type: 'RESTORE_QUEUE', queue: currentQueue }))
@@ -572,7 +706,7 @@ function manejarConexion(ws) {
         }
         if (agrego) {
           sendAppStatus()
-          broadcast({ type: 'SYNC_QUEUE_FROM_PC', queue: currentQueue })
+          enviarColaYSugeridas(null)
           // Generar sugeridas si es la primera cancion y no hay
           if (suggestedTracks.length < 3) {
             const semilla = currentQueue[currentTrackIndex] || currentQueue[0]
@@ -622,7 +756,7 @@ function manejarConexion(ws) {
         else if (oldIndex < currentTrackIndex && newIndex >= currentTrackIndex) currentTrackIndex--
         else if (oldIndex > currentTrackIndex && newIndex <= currentTrackIndex) currentTrackIndex++
         sendAppStatus()
-        broadcast({ type: 'SYNC_QUEUE_FROM_PC', queue: currentQueue })
+        enviarColaYSugeridas(null)
       } else if (data.type === 'REMOVE_FROM_QUEUE') {
         // Movil elimina un track de la cola
         const idx = data.index
@@ -637,7 +771,7 @@ function manejarConexion(ws) {
             }
           }
           sendAppStatus()
-          broadcast({ type: 'SYNC_QUEUE_FROM_PC', queue: currentQueue })
+          enviarColaYSugeridas(null)
         }
       } else if (data.type === 'PC_LIMPIAR_COLA') {
         // Movil limpia toda la cola
@@ -648,11 +782,11 @@ function manejarConexion(ws) {
           mainWindow.webContents.send('MUSIC_PAUSE')
           mainWindow.webContents.send('MUSIC_STOP')
         }
-        broadcast({ type: 'SYNC_QUEUE_FROM_PC', queue: currentQueue })
-        sendAppStatus()
         enviarColaYSugeridas(null)
+        sendAppStatus()
       } else if (data.type === 'TOGGLE_AUTOPLAY_SUGERIDAS') {
         autoplaySugeridaActivo = !autoplaySugeridaActivo
+        guardarPlaybackSettings()
         sendAppStatus()
         enviarColaYSugeridas(null)
       } else if (data.type === 'RELOAD_SUGGESTIONS') {
@@ -665,6 +799,28 @@ function manejarConexion(ws) {
       } else if (data.type === 'GET_CURRENT_STATE') {
          // El movil solicita el estado actual: pedirle al renderer que envie un MUSIC_PROGRESS inmediato
          if (mainWindow) mainWindow.webContents.send('REQUEST_PROGRESS')
+      } else if (data.type === 'TRANSFER_SESSION') {
+        // El telefono pasa su musica a la PC (FEAT-01): cola desde la cancion
+        // actual y el segundo en que iba
+        const tracks = Array.isArray(data.tracks) ? data.tracks.filter((t) => t && t.url) : []
+        if (tracks.length === 0) return
+        currentQueue = tracks
+        currentTrackIndex = 0
+        currentTrackUrl = tracks[0].url
+        const inicio = Math.max(0, Math.floor(Number(data.position) || 0))
+        if (mainWindow) {
+          mainWindow.webContents.send('MUSIC_PLAY', inicio > 0 ? `${tracks[0].url}#t=${inicio}` : tracks[0].url)
+        }
+        sendAppStatus()
+        enviarColaYSugeridas(null)
+        if (suggestedTracks.length < 5) buscarSugeridasPC(tracks[0])
+      } else if (data.type === 'MUSIC_NEXT') {
+        irASiguiente()
+      } else if (data.type === 'MUSIC_PREVIOUS') {
+        irAAnterior()
+      } else if (data.type === 'MUSIC_RESUME') {
+        // Reanudar sin recargar el video (antes se usaba MUSIC_PLAY con #t=)
+        if (mainWindow) mainWindow.webContents.send('MUSIC_RESUME')
       } else if (data.type === 'DISCONNECT_CLIENT') {
          ws.close()
       }
@@ -714,14 +870,17 @@ ipcMain.on('PAIR_RESPONSE', (event, { deviceId, accepted, trusted }) => {
   const pending = pendingPairRequests.get(deviceId)
   if (pending && pending.ws && pending.ws.readyState === 1) {
     if (accepted) {
+      let token
       if (trusted) {
-        const yaExiste = trustedDevices.some(d => d.name === pending.deviceName)
-        if (!yaExiste) {
+        if (pending.idTelefono) {
+          token = confiarEnDispositivo(pending.idTelefono, pending.deviceName)
+        } else if (!trustedDevices.some((d) => d.name === pending.deviceName)) {
+          // App de telefono vieja, sin id: confianza por nombre como antes
           trustedDevices.push({ name: pending.deviceName, date: new Date().toISOString() })
           guardarDispositivosConfianza(trustedDevices)
         }
       }
-      aceptarEmparejamiento(pending.ws)
+      aceptarEmparejamiento(pending.ws, token)
     } else {
       pending.ws.send(JSON.stringify({ type: 'PAIR_REJECTED' }))
       pending.ws.close()
@@ -730,8 +889,21 @@ ipcMain.on('PAIR_RESPONSE', (event, { deviceId, accepted, trusted }) => {
   pendingPairRequests.delete(deviceId)
 })
 
+let tituloEnBandeja = ''
 ipcMain.on('MUSIC_PROGRESS', (event, data) => {
-  broadcast({ type: 'MUSIC_PROGRESS', ...data })
+  if (data.title && data.title !== tituloEnBandeja) {
+    tituloEnBandeja = data.title
+    actualizarCancionEnBandeja(data.title)
+  }
+  // Con videoId, autor e indice: el telefono ya no los deduce del thumbnail (MEJ-19)
+  const actual = currentQueue[currentTrackIndex]
+  broadcast({
+    type: 'MUSIC_PROGRESS',
+    ...data,
+    videoId: data.videoId || actual?.videoId || '',
+    author: data.author || actual?.author || '',
+    currentIndex: currentTrackIndex
+  })
 })
 
 ipcMain.on('MUSIC_ENDED', () => {
@@ -755,8 +927,8 @@ function reproducirEnPC(url, forzarDirecto = false) {
 }
 
 // Avanza en la cola. Si se acaban las canciones, usa sugeridas (si autoplay activo)
-function avanzarEnCola() {
-  if (playbackSettings.repeatMode === 'single') {
+function avanzarEnCola(forzarSiguiente = false) {
+  if (playbackSettings.repeatMode === 'single' && !forzarSiguiente) {
     // Repetir la cancion actual
     if (currentTrackUrl) reproducirEnPC(currentTrackUrl, true)
     return
@@ -787,7 +959,6 @@ function avanzarEnCola() {
     currentTrackUrl = nextTrack.url
     // Usar crossfade si mixMode activo
     reproducirEnPC(nextTrack.url)
-    broadcast({ type: 'MUSIC_PLAY', url: nextTrack.url })
     sendAppStatus()
     enviarColaYSugeridas(null)
   }
@@ -795,41 +966,50 @@ function avanzarEnCola() {
 
 // Video no reproducible: remover de cola y avanzar
 ipcMain.on('MUSIC_ERROR', (event, videoId) => {
-  // Remover video fallido de la cola del PC
-  currentQueue = currentQueue.filter(t => !t.url.includes(videoId))
-  
+  // Quitar el video fallido de la cola y seguir con el que venía después
+  // (antes se buscaba el índice del video ya borrado y se volvía al primero).
+  const idxFallido = currentQueue.findIndex(
+    (t) => t.videoId === videoId || (t.url || '').includes(videoId)
+  )
+  if (idxFallido >= 0) {
+    currentQueue.splice(idxFallido, 1)
+    // Si era la actual, retroceder uno: avanzarEnCola toma la que ocupó su lugar
+    if (idxFallido <= currentTrackIndex) currentTrackIndex--
+  }
+
   // Notificar al movil para que remueva el video
   broadcast({ type: 'MUSIC_ERROR', videoId: videoId })
-  
-  // Avanzar a la siguiente cancion
-  if (currentQueue.length > 0) {
-    const cleanUrl = (url) => url ? url.replace(/#t=\d+$/, '') : ''
-    const currentClean = cleanUrl(currentTrackUrl)
-    let currentIndex = currentQueue.findIndex(t => cleanUrl(t.url) === currentClean)
-    
-    let nextIndex = currentIndex >= 0 ? currentIndex : 0
-    if (nextIndex < currentQueue.length) {
-      const nextTrack = currentQueue[nextIndex]
-      currentTrackUrl = nextTrack.url
-      if (mainWindow) mainWindow.webContents.send('MUSIC_PLAY', nextTrack.url)
-    }
-  }
+
+  // Aunque se repita una canción, no reintentar la que falló
+  avanzarEnCola(true)
   sendAppStatus()
+  enviarColaYSugeridas(null)
 })
 
-ipcMain.handle('GET_TRUSTED_DEVICES', () => trustedDevices)
+// Los tokens no salen del proceso main
+function sinTokens(lista) {
+  return lista.map((d) => {
+    const copia = { ...d }
+    delete copia.token
+    return copia
+  })
+}
+
+ipcMain.handle('GET_TRUSTED_DEVICES', () => sinTokens(trustedDevices))
+ipcMain.handle('GET_DATOS_EMPAREJAMIENTO', () => datosEmparejamiento())
 ipcMain.handle('REMOVE_TRUSTED_DEVICE', (event, deviceName) => {
   trustedDevices = trustedDevices.filter((d) => d.name !== deviceName)
   guardarDispositivosConfianza(trustedDevices)
-  return trustedDevices
+  return sinTokens(trustedDevices)
 })
 
 ipcMain.on('MINIMIZE_APP', () => {
   if (mainWindow) mainWindow.minimize()
 })
 
+// El boton X de la barra propia oculta en la bandeja (FEAT-03)
 ipcMain.on('CLOSE_APP', () => {
-  if (mainWindow) mainWindow.close()
+  if (mainWindow) mainWindow.hide()
 })
 
 // --- BUSQUEDA YOUTUBE via Invidious (sin CORS, proceso main) ---
@@ -960,7 +1140,7 @@ async function buscarSugeridasPC(track, forceRefresh = false) {
     if (forceRefresh) nuevasSugeridas.sort(() => Math.random() - 0.5)
     suggestedTracks = [...suggestedTracks, ...nuevasSugeridas].slice(0, 30)
     sendAppStatus()
-    broadcast({ type: 'SUGGESTIONS_UPDATE', suggestedTracks })
+    enviarColaYSugeridas(null)
   } catch (e) {
     console.error(`[SUGERIDAS] Error: ${e.message}`)
   } finally {
@@ -994,9 +1174,8 @@ ipcMain.on('PC_REPRODUCIR', (event, track) => {
   }
   currentTrackUrl = track.url
   reproducirEnPC(track.url)
-  broadcast({ type: 'SYNC_QUEUE_FROM_PC', queue: currentQueue })
-  sendAppStatus()
   enviarColaYSugeridas(null)
+  sendAppStatus()
   // Buscar sugeridas basadas en este track
   if (suggestedTracks.length < 5) buscarSugeridasPC(track)
 })
@@ -1007,9 +1186,8 @@ ipcMain.on('PC_AGREGAR_COLA', (event, track) => {
   const yaEnCola = currentQueue.some(t => t.videoId === track.videoId)
   if (!yaEnCola) {
     currentQueue.push(track)
-    broadcast({ type: 'SYNC_QUEUE_FROM_PC', queue: currentQueue })
-    sendAppStatus()
     enviarColaYSugeridas(null)
+    sendAppStatus()
     if (suggestedTracks.length < 3) buscarSugeridasPC(track)
   }
 })
@@ -1019,9 +1197,8 @@ ipcMain.on('PC_ELIMINAR_COLA', (event, idx) => {
   if (idx >= 0 && idx < currentQueue.length) {
     currentQueue.splice(idx, 1)
     if (idx < currentTrackIndex) currentTrackIndex--
-    broadcast({ type: 'SYNC_QUEUE_FROM_PC', queue: currentQueue })
-    sendAppStatus()
     enviarColaYSugeridas(null)
+    sendAppStatus()
   }
 })
 
@@ -1036,43 +1213,37 @@ ipcMain.on('PC_LIMPIAR_COLA', (event) => {
     mainWindow.webContents.send('MUSIC_STOP')
   }
 
-  broadcast({ type: 'SYNC_QUEUE_FROM_PC', queue: currentQueue })
-  sendAppStatus()
   enviarColaYSugeridas(null)
+  sendAppStatus()
 })
 
 
 /* Ir a la siguiente cancion (PC) */
-ipcMain.on('PC_SIGUIENTE', () => {
-  const nextIndex = currentTrackIndex + 1
-  if (nextIndex < currentQueue.length) {
-    currentTrackIndex = nextIndex
-    const next = currentQueue[nextIndex]
-    currentTrackUrl = next.url
-    if (mainWindow) mainWindow.webContents.send('MUSIC_PLAY', next.url)
-    broadcast({ type: 'MUSIC_PLAY', url: next.url })
-    sendAppStatus()
-  } else {
-    avanzarEnCola()
-  }
-})
+ipcMain.on('PC_SIGUIENTE', () => irASiguiente())
 
 /* Ir a la cancion anterior (PC) */
-ipcMain.on('PC_ANTERIOR', () => {
+ipcMain.on('PC_ANTERIOR', () => irAAnterior())
+
+// Siguiente / anterior, desde la PC o desde el teléfono (MUSIC_NEXT / MUSIC_PREVIOUS)
+function irASiguiente() {
+  avanzarEnCola(true)
+}
+
+function irAAnterior() {
   const prevIndex = currentTrackIndex - 1
-  if (prevIndex >= 0) {
-    currentTrackIndex = prevIndex
-    const prev = currentQueue[prevIndex]
-    currentTrackUrl = prev.url
-    if (mainWindow) mainWindow.webContents.send('MUSIC_PLAY', prev.url)
-    broadcast({ type: 'MUSIC_PLAY', url: prev.url })
-    sendAppStatus()
-  }
-})
+  if (prevIndex < 0 || prevIndex >= currentQueue.length) return
+  currentTrackIndex = prevIndex
+  const prev = currentQueue[prevIndex]
+  currentTrackUrl = prev.url
+  reproducirEnPC(prev.url)
+  sendAppStatus()
+  enviarColaYSugeridas(null)
+}
 
 /* Toggle autoplay de sugeridas desde la PC */
 ipcMain.on('PC_TOGGLE_AUTOPLAY', () => {
   autoplaySugeridaActivo = !autoplaySugeridaActivo
+  guardarPlaybackSettings()
   sendAppStatus()
   enviarColaYSugeridas(null)
 })
@@ -1087,20 +1258,20 @@ ipcMain.on('PC_RECARGAR_SUGERIDAS', () => {
 // Nuevos ajustes guardados desde la interfaz de usuario de PC
 ipcMain.on('SET_PLAYBACK_SETTINGS_FROM_PC', (event, newSettings) => {
   playbackSettings = { ...playbackSettings, ...newSettings }
+  if ('teclasMultimedia' in newSettings) registrarAtajos(playbackSettings.teclasMultimedia)
+  if ('iniciarConWindows' in newSettings) aplicarInicioConWindows()
   autoplaySugeridaActivo = playbackSettings.autoplay !== undefined ? playbackSettings.autoplay : autoplaySugeridaActivo
   guardarPlaybackSettings()
   sendAppStatus()
   // Sincronizar hacia el movil conectado
-  broadcast({
-    type: 'SYNC_ALL_SETTINGS',
-    playbackSettings,
-    autoplaySugeridas: autoplaySugeridaActivo
-  })
+  enviarColaYSugeridas(null)
 })
 
 /* Cambiar modo de repeticion */
 ipcMain.on('PC_REPETICION', (event, modo) => {
-  playbackSettings.repeatMode = modo || 'none'
-  broadcast({ type: 'SYNC_SETTINGS', repeatMode: playbackSettings.repeatMode, autoplay: playbackSettings.autoplay })
+  playbackSettings.repeatMode = normalizarRepeticion(modo)
+  guardarPlaybackSettings()
+  // El estado completo (STATE_SNAPSHOT) lleva los ajustes al telefono
+  enviarColaYSugeridas(null)
   sendAppStatus()
 })

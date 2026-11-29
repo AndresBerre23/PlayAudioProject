@@ -3,7 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:miniplayer/miniplayer.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:youtube_player_flutter/youtube_player_flutter.dart';
+import '../services/sistema_service.dart';
+import '../widgets/aviso_bateria.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../providers/audio_provider.dart';
 import '../screens/player_settings_screen.dart';
@@ -27,22 +28,17 @@ class GlobalPlayer extends StatefulWidget {
 
 class _GlobalPlayerState extends State<GlobalPlayer> {
   // controladores
-  YoutubePlayerController? _ytController;
   final ValueNotifier<double> _expandProgress = ValueNotifier(0);
   final MiniplayerController _miniplayerController = MiniplayerController();
   final ScrollController _letrasScrollController = ScrollController();
-  
+
   // estados
-  bool _videoFondoActivo = false;
   bool _mostrarLetra = false;
-  bool _isVideoReady = false;
-  String? _videoIdActual;
+  bool _avisoBateriaRevisado = false;
 
   @override
   void initState() {
     super.initState();
-    _cargarPreferenciaVideoFondo();
-    
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final provider = Provider.of<AudioProvider>(context, listen: false);
       provider.setExpandPlayerCallback(_expandToFull);
@@ -58,141 +54,37 @@ class _GlobalPlayerState extends State<GlobalPlayer> {
     });
   }
 
-  Future<void> _cargarPreferenciaVideoFondo() async {
-    final prefs = await SharedPreferences.getInstance();
-    final audioProvider = Provider.of<AudioProvider>(context, listen: false);
-    
-    final savedPreference = prefs.getBool('videoFondoActivo');
-    if (savedPreference != null) {
-      _videoFondoActivo = savedPreference;
-    } else {
-      _videoFondoActivo = audioProvider.isLocalMode;
-    }
-    if (mounted) setState(() {});
-  }
-
-  Future<void> _guardarPreferenciaVideoFondo(bool valor) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('videoFondoActivo', valor);
-  }
-
-  void _cargarVideoFondo(String videoId) {
-    if (_videoIdActual == videoId) return;
-    _videoIdActual = videoId;
-    
-    final audioProvider = Provider.of<AudioProvider>(context, listen: false);
-    
-    setState(() {
-      _isVideoReady = false;
+  /// El video del motor (capa en la raíz de la app) se ve solo con el
+  /// reproductor expandido y el "fondo animado" activo. Se aplica tras el
+  /// frame porque se decide durante el build del Miniplayer.
+  void _programarVisibilidadVideo(bool mostrar) {
+    if (motorYoutube.mostrarVideo.value == mostrar) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      motorYoutube.mostrarVideo.value = mostrar;
     });
-
-    final crearControlador = () {
-      final bool esModoLocal = audioProvider.isLocalMode;
-      
-      _ytController = YoutubePlayerController(
-        initialVideoId: videoId,
-        flags: YoutubePlayerFlags(
-          autoPlay: true,
-          mute: !esModoLocal,
-          disableDragSeek: true,
-          loop: false,
-          isLive: false,
-          forceHD: true,
-          enableCaption: false,
-          hideControls: !esModoLocal,
-          hideThumbnail: true,
-        ),
-      );
-      
-      _ytController!.addListener(() {
-         if (esModoLocal && _ytController!.value.isReady) {
-            final duracion = _ytController!.metadata.duration.inSeconds.toDouble();
-            final posicion = _ytController!.value.position.inSeconds.toDouble();
-            
-            if (duracion > 0) {
-               audioProvider.actualizarProgresoDesdeLocal(posicion, duracion);
-            }
-         }
-         
-         if (_ytController!.value.isReady && esModoLocal) {
-            _ytController!.setVolume(audioProvider.volume.toInt());
-         } else if (_ytController!.value.isReady && !esModoLocal) {
-            _ytController!.mute();
-            _ytController!.setVolume(0);
-         }
-         
-         // === EL CAMBIO CRUCIAL ESTÁ AQUÍ ===
-         if (_ytController!.value.playerState == PlayerState.playing && !_isVideoReady) {
-            setState(() {
-              _isVideoReady = true;
-            });
-            if (!audioProvider.isBackgroundAudioActive) {
-              audioProvider.setPlayingState(true);
-            }
-         } else if (_ytController!.value.playerState == PlayerState.paused) {
-            if (!audioProvider.isBackgroundAudioActive) {
-              audioProvider.setPlayingState(false);
-            }
-         }
-         
-         if (esModoLocal && _ytController!.value.playerState == PlayerState.ended) {
-           if (!audioProvider.isBackgroundAudioActive) {
-             audioProvider.nextTrack();
-           }
-         }
-      });
-      
-      audioProvider.setGlobalController(_ytController);
-      setState(() {});
-    };
-    
-    if (_ytController != null) {
-      final viejoControlador = _ytController;
-      _ytController = null;
-      setState(() {});
-      Future.delayed(const Duration(milliseconds: 100), () {
-        viejoControlador?.dispose();
-        crearControlador();
-      });
-    } else {
-      crearControlador();
-    }
   }
 
-  void _handlePlayPause(AudioProvider provider) {
-    if (provider.isLocalMode && _ytController != null) {
-      final state = _ytController!.value.playerState;
-      if (state == PlayerState.playing) {
-        _ytController!.pause();
-        provider.setPlayingState(false);
-      } else {
-        _ytController!.play();
-        provider.setPlayingState(true);
-      }
-    } else {
-      provider.togglePlayPause();
-    }
+  /// La primera vez que suena algo en modo local, si Android puede cerrar la
+  /// app en segundo plano por ahorro de batería, se explica cómo evitarlo (MEJ-11).
+  Future<void> _revisarAvisoBateria() async {
+    if (_avisoBateriaRevisado) return;
+    _avisoBateriaRevisado = true;
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool('aviso_bateria_mostrado') ?? false) return;
+    if (await SistemaService.bateriaExcluida()) return;
+    await prefs.setBool('aviso_bateria_mostrado', true);
+    final navContext = navigatorKey.currentContext;
+    if (navContext == null || !navContext.mounted) return;
+    await mostrarAvisoBateria(navContext);
   }
 
-  void _handlePrevious(AudioProvider provider) {
-    if (provider.isLocalMode && _ytController != null) {
-      _ytController!.seekTo(const Duration(seconds: 0));
-      provider.seekTo(0);
-    } else {
-      provider.previousTrack();
-    }
-  }
+  void _handlePlayPause(AudioProvider provider) => provider.togglePlayPause();
 
-  void _handleNext(AudioProvider provider) {
-    provider.nextTrack();
-  }
+  void _handlePrevious(AudioProvider provider) => provider.previousTrack();
 
-  void _handleSeek(AudioProvider provider, double val) {
-    if (provider.isLocalMode && _ytController != null) {
-      _ytController!.seekTo(Duration(seconds: val.round()));
-    }
-    provider.seekTo(val);
-  }
+  void _handleNext(AudioProvider provider) => provider.nextTrack();
+
+  void _handleSeek(AudioProvider provider, double val) => provider.seekTo(val);
 
   void _mostrarFeedback(String mensaje, {IconData? icono}) {
     final navContext = navigatorKey.currentContext!;
@@ -258,7 +150,7 @@ class _GlobalPlayerState extends State<GlobalPlayer> {
 
   @override
   void dispose() {
-    _ytController?.dispose();
+    motorYoutube.mostrarVideo.value = false;
     _letrasScrollController.dispose();
     super.dispose();
   }
@@ -268,82 +160,60 @@ class _GlobalPlayerState extends State<GlobalPlayer> {
     return Consumer<AudioProvider>(
       builder: (context, provider, _) {
         if (provider.currentTrack == null || !provider.isLocalMode) {
+          _programarVisibilidadVideo(false);
           return const SizedBox.shrink();
         }
 
         final String currentVideoId = provider.currentTrack?.videoId ?? '';
+        if (!_avisoBateriaRevisado) _revisarAvisoBateria();
 
-        if (currentVideoId.isNotEmpty && _videoIdActual != currentVideoId) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _cargarVideoFondo(currentVideoId);
-          });
-        }
+        // El Miniplayer pinta un Material con el canvasColor del tema, que tapa la
+        // capa del motor (el video de fondo). Las vistas mini y expandida ya
+        // pintan su propio fondo, así que el lienzo puede ser transparente.
+        return Theme(
+          data: Theme.of(context).copyWith(canvasColor: Colors.transparent),
+          child: Miniplayer(
+            minHeight: 70,
+            maxHeight: MediaQuery.of(context).size.height,
+            controller: _miniplayerController,
+            valueNotifier: _expandProgress,
+            builder: (height, percentage) {
+              _programarVisibilidadVideo(
+                provider.videoFondoActivo && percentage > 0.5,
+              );
 
-        return Miniplayer(
-          minHeight: 70,
-          maxHeight: MediaQuery.of(context).size.height,
-          controller: _miniplayerController,
-          valueNotifier: _expandProgress,
-          builder: (height, percentage) {
-            final isMini = percentage < 0.1;
+              return ClipRect(
+                child: Stack(
+                  children: [
+                    // 1. El video, si está activo, lo dibuja la capa del motor
+                    //    (CapaMotorYoutube en main.dart), debajo de esta vista.
 
-            return ClipRect(
-              child: Stack(
-                children: [
-                  // 1. REPRODUCTOR YOUTUBE SIEMPRE EN EL ÁRBOL
-                  // Esto evita que la música se detenga o reinicie al minimizar
-                  if (provider.isLocalMode && currentVideoId.isNotEmpty && _ytController != null)
-                    Positioned.fill(
-                      child: IgnorePointer(
-                        child: AnimatedOpacity(
-                          duration: const Duration(milliseconds: 300),
-                          opacity: (!isMini && _videoFondoActivo && _isVideoReady) ? 1.0 : 0.0,
-                          child: Transform.scale(
-                            scale: 1.8,
-                            child: FittedBox(
-                              fit: BoxFit.cover,
-                              child: SizedBox(
-                                height: MediaQuery.of(context).size.height,
-                                width: MediaQuery.of(context).size.height * (16 / 9),
-                                child: YoutubePlayer(
-                                  key: ValueKey('yt_player_bg_$currentVideoId'),
-                                  controller: _ytController!,
-                                  showVideoProgressIndicator: false,
-                                  progressIndicatorColor: Colors.transparent,
-                                  bufferIndicator: const SizedBox(),
-                                ),
-                              ),
-                            ),
+                    // 2. VISTA EXPANDIDA CON OVERFLOW PROTEGIDO
+                    if (percentage > 0.05)
+                      Positioned.fill(
+                        child: Opacity(
+                          opacity: percentage.clamp(0.0, 1.0),
+                          child: OverflowBox(
+                            maxHeight: MediaQuery.of(context).size.height,
+                            alignment: Alignment.topCenter,
+                            child: _buildFullPlayerUI(provider, currentVideoId),
                           ),
                         ),
                       ),
-                    ),
 
-                  // 2. VISTA EXPANDIDA CON OVERFLOW PROTEGIDO
-                  if (percentage > 0.05)
-                    Positioned.fill(
-                      child: Opacity(
-                        opacity: percentage.clamp(0.0, 1.0),
-                        child: OverflowBox(
-                          maxHeight: MediaQuery.of(context).size.height,
-                          alignment: Alignment.topCenter,
-                          child: _buildFullPlayerUI(provider, currentVideoId),
+                    // 3. VISTA MINIMIZADA
+                    if (percentage < 0.95)
+                      Positioned.fill(
+                        child: Opacity(
+                          opacity: (1.0 - (percentage * 5)).clamp(0.0, 1.0),
+                          child: _buildMiniPlayer(provider),
                         ),
                       ),
-                    ),
-
-                  // 3. VISTA MINIMIZADA
-                  if (percentage < 0.95)
-                    Positioned.fill(
-                      child: Opacity(
-                        opacity: (1.0 - (percentage * 5)).clamp(0.0, 1.0),
-                        child: _buildMiniPlayer(provider),
-                      ),
-                    ),
-                ],
-              ),
-            );
-          },
+                  ],
+                ),
+              );
+            },
+          ),
         );
       },
     );
@@ -367,7 +237,8 @@ class _GlobalPlayerState extends State<GlobalPlayer> {
                     ? Image.network(
                         provider.currentVideoThumbnail,
                         fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => const Icon(Icons.music_note, color: Colors.white38),
+                        errorBuilder: (_, __, ___) =>
+                            const Icon(Icons.music_note, color: Colors.white38),
                       )
                     : const Icon(Icons.music_note, color: Colors.white38),
               ),
@@ -389,40 +260,14 @@ class _GlobalPlayerState extends State<GlobalPlayer> {
                         ),
                       ),
                       const SizedBox(height: 2),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              provider.currentTrack?.author ?? '',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: Colors.white.withOpacity(0.6),
-                                fontSize: 12,
-                              ),
-                            ),
-                          ),
-                          // Indicador de background audio
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                            decoration: BoxDecoration(
-                              color: provider.isBackgroundAudioActive 
-                                  ? Colors.green.withOpacity(0.3) 
-                                  : Colors.red.withOpacity(0.3),
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text(
-                              provider.isBackgroundAudioActive ? 'BG' : 'NO-BG',
-                              style: TextStyle(
-                                color: provider.isBackgroundAudioActive 
-                                    ? Colors.green 
-                                    : Colors.red,
-                                fontSize: 8,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                        ],
+                      Text(
+                        provider.currentTrack?.author ?? '',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.white.withOpacity(0.6),
+                          fontSize: 12,
+                        ),
                       ),
                     ],
                   ),
@@ -461,22 +306,26 @@ class _GlobalPlayerState extends State<GlobalPlayer> {
     final valoracion = provider.valoracionActual;
 
     return Material(
-      color: _videoFondoActivo ? Colors.transparent : const Color(0xFF0F0F1A),
+      color: provider.videoFondoActivo
+          ? Colors.transparent
+          : const Color(0xFF0F0F1A),
       child: Stack(
         children: [
-          if (_videoFondoActivo)
+          if (provider.videoFondoActivo)
             Positioned.fill(
               child: AnimatedOpacity(
                 duration: const Duration(milliseconds: 300),
                 opacity: !_mostrarLetra ? 1.0 : 0.0,
                 child: BackdropFilter(
                   filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
-                  child: Container(color: const Color(0xFF0F0F1A).withOpacity(0.4)),
+                  child: Container(
+                    color: const Color(0xFF0F0F1A).withOpacity(0.4),
+                  ),
                 ),
               ),
             ),
-            
-          if (!_videoFondoActivo && thumbnail.isNotEmpty)
+
+          if (!provider.videoFondoActivo && thumbnail.isNotEmpty)
             Positioned.fill(
               child: Opacity(
                 opacity: 0.15,
@@ -487,7 +336,7 @@ class _GlobalPlayerState extends State<GlobalPlayer> {
                 ),
               ),
             ),
-            
+
           Positioned.fill(
             child: AnimatedOpacity(
               duration: const Duration(milliseconds: 300),
@@ -497,7 +346,7 @@ class _GlobalPlayerState extends State<GlobalPlayer> {
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
-                    colors: _videoFondoActivo
+                    colors: provider.videoFondoActivo
                         ? [
                             const Color(0xFF0F0F1A).withOpacity(0.2),
                             const Color(0xFF0F0F1A).withOpacity(0.6),
@@ -514,22 +363,31 @@ class _GlobalPlayerState extends State<GlobalPlayer> {
               ),
             ),
           ),
-          
+
           SafeArea(
             child: Column(
               children: [
                 BarraSuperiorPlayer(
                   mostrarLetra: _mostrarLetra,
-                  videoFondoActivo: _videoFondoActivo,
-                  onToggleLetra: () => setState(() => _mostrarLetra = !_mostrarLetra),
-                  onToggleVideoFondo: () {
-                    setState(() => _videoFondoActivo = !_videoFondoActivo);
-                    _guardarPreferenciaVideoFondo(_videoFondoActivo);
+                  videoFondoActivo: provider.videoFondoActivo,
+                  onToggleLetra: () =>
+                      setState(() => _mostrarLetra = !_mostrarLetra),
+                  onToggleVideoFondo: () =>
+                      provider.setVideoFondoActivo(!provider.videoFondoActivo),
+                  onVolver: () => _miniplayerController.animateToHeight(
+                    state: PanelState.MIN,
+                  ),
+                  // Pasar la música a la PC (FEAT-01)
+                  iconoTransferir: Icons.computer,
+                  onTransferir: () async {
+                    final error = await provider.enviarSesionAPc();
+                    _mostrarFeedback(error ?? 'Pasando la música a la PC...', icono: Icons.computer);
                   },
-                  onVolver: () => _miniplayerController.animateToHeight(state: PanelState.MIN),
                   onAbrirAjustes: () => Navigator.push(
                     navigatorKey.currentContext!,
-                    MaterialPageRoute(builder: (_) => const PlayerSettingsScreen()),
+                    MaterialPageRoute(
+                      builder: (_) => const PlayerSettingsScreen(),
+                    ),
                   ),
                   onMostrarFeedback: _mostrarFeedback,
                 ),
@@ -556,14 +414,24 @@ class _GlobalPlayerState extends State<GlobalPlayer> {
                                   final ok = await provider.darLikeActual();
                                   if (ok) {
                                     final estado = provider.valoracionActual;
-                                    _mostrarFeedback(estado == 'like' ? 'Me gusta marcado' : 'Valoracion eliminada', icono: Icons.thumb_up_alt);
+                                    _mostrarFeedback(
+                                      estado == 'like'
+                                          ? 'Me gusta marcado'
+                                          : 'Valoracion eliminada',
+                                      icono: Icons.thumb_up_alt,
+                                    );
                                   }
                                 },
                                 onDislike: () async {
                                   final ok = await provider.darDislikeActual();
                                   if (ok) {
                                     final estado = provider.valoracionActual;
-                                    _mostrarFeedback(estado == 'dislike' ? 'No me gusta marcado' : 'Valoracion eliminada', icono: Icons.thumb_down_alt);
+                                    _mostrarFeedback(
+                                      estado == 'dislike'
+                                          ? 'No me gusta marcado'
+                                          : 'Valoracion eliminada',
+                                      icono: Icons.thumb_down_alt,
+                                    );
                                   }
                                 },
                                 onMostrarFeedback: _mostrarFeedback,
@@ -590,8 +458,10 @@ class _GlobalPlayerState extends State<GlobalPlayer> {
                               const SizedBox(height: 20),
                               BarraInferiorPlayer(
                                 autoplaySugeridas: provider.autoplaySugeridas,
-                                onToggleAutoplay: () => provider.toggleAutoplaySugeridas(),
-                                onMostrarVolumen: () => _mostrarVolumen(context, provider),
+                                onToggleAutoplay: () =>
+                                    provider.toggleAutoplaySugeridas(),
+                                onMostrarVolumen: () =>
+                                    _mostrarVolumen(context, provider),
                                 onMostrarCola: () => _mostrarCola(context),
                                 onMostrarFeedback: _mostrarFeedback,
                               ),

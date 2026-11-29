@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../providers/audio_provider.dart';
 import '../widgets/equalizer_loading.dart';
+import '../widgets/aviso_bateria.dart';
 
 class PlayerSettingsScreen extends StatefulWidget {
   const PlayerSettingsScreen({super.key});
@@ -69,6 +70,18 @@ class _PlayerSettingsScreenState extends State<PlayerSettingsScreen> {
                   const SizedBox(height: 20),
                   _buildTransitionDurationSlider(provider),
                 ],
+                const SizedBox(height: 30),
+                _buildSectionTitle('Segundo plano'),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.battery_saver, color: Color(0xFF00C6FF)),
+                  title: const Text('Que la música no se corte',
+                      style: TextStyle(color: Colors.white)),
+                  subtitle: const Text('Excluir PlayAudio del ahorro de batería',
+                      style: TextStyle(color: Colors.white54)),
+                  trailing: const Icon(Icons.chevron_right, color: Colors.white54),
+                  onTap: () => mostrarAvisoBateria(context),
+                ),
                 const SizedBox(height: 40),
               ],
             ),

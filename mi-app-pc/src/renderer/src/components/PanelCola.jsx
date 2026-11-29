@@ -7,7 +7,7 @@ import './PanelCola.css'
  * Permite agregar sugeridas a la cola, toggle de autoplay y recargar sugeridas.
  */
 function PanelCola({ cola, sugerencias, urlActual, visible, onCerrar, onReproducir, onEliminar, onAgregarSugerida, autoplaySugeridas, onToggleAutoplay, onRecargarSugeridas, onLimpiarCola }) {
-  const urlActualLimpia = urlActual?.replace(/#t=\d+$/, '') || ''
+  const urlActualLimpia = urlActual?.replace(/#.*$/, '') || ''
   const [mostrarCola, setMostrarCola] = useState(true)
   const [mostrarSugeridas, setMostrarSugeridas] = useState(true)
 

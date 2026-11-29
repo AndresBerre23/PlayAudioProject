@@ -6,6 +6,8 @@ Carpeta de contexto del proyecto. Sirve para saber **cómo funciona hoy**, **qu�
 |---|---|
 | [ANALISIS.md](ANALISIS.md) | Cómo funcionan hoy las dos apps, problemas encontrados por área y diseño propuesto (segundo plano, control mientras juegas, splash animado). |
 | [PENDIENTES.md](PENDIENTES.md) | Lista de trabajo: bugs a arreglar, mejoras y funciones nuevas, con ID, prioridad y estado. |
+| [DECISION_MOTOR_AUDIO.md](DECISION_MOTOR_AUDIO.md) | Por qué el teléfono usará el reproductor oficial de YouTube en un WebView como motor de audio (pruebas de BUG-39). |
+| [prototipos/](prototipos/README.md) | Código de los prototipos y scripts usados en las investigaciones. |
 | [PROTOCOLO.md](PROTOCOLO.md) | Catálogo de mensajes UDP / WebSocket / IPC entre teléfono, proceso principal de Electron y renderer. |
 | [CHANGELOG.md](CHANGELOG.md) | Registro de cambios hechos, con fecha y el ID del pendiente que resuelven. |
 

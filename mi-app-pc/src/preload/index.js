@@ -16,6 +16,13 @@ contextBridge.exposeInMainWorld('electron', {
   /* Dispositivos de confianza */
   getTrustedDevices: () => ipcRenderer.invoke('GET_TRUSTED_DEVICES'),
   removeTrustedDevice: (name) => ipcRenderer.invoke('REMOVE_TRUSTED_DEVICE', name),
+  /* Datos del QR de emparejamiento (ip, puerto, codigo de un solo uso) */
+  getDatosEmparejamiento: () => ipcRenderer.invoke('GET_DATOS_EMPAREJAMIENTO'),
+  onDatosEmparejamiento: (callback) => {
+    const listener = (_, datos) => callback(datos)
+    ipcRenderer.on('DATOS_EMPAREJAMIENTO', listener)
+    return () => ipcRenderer.removeListener('DATOS_EMPAREJAMIENTO', listener)
+  },
   disconnectDevice: () => ipcRenderer.send('DISCONNECT_DEVICE'),
 
   /* Busqueda YouTube via proceso main (sin CORS) */
@@ -58,6 +65,22 @@ contextBridge.exposeInMainWorld('electron', {
     const listener = (_, url) => callback(url)
     ipcRenderer.on('MUSIC_PLAY', listener)
     return () => ipcRenderer.removeListener('MUSIC_PLAY', listener)
+  },
+  onMusicResume: (callback) => {
+    const listener = () => callback()
+    ipcRenderer.on('MUSIC_RESUME', listener)
+    return () => ipcRenderer.removeListener('MUSIC_RESUME', listener)
+  },
+  /* Atajos globales y bandeja (FEAT-03) */
+  onAlternarReproduccion: (callback) => {
+    const listener = () => callback()
+    ipcRenderer.on('ALTERNAR_REPRODUCCION', listener)
+    return () => ipcRenderer.removeListener('ALTERNAR_REPRODUCCION', listener)
+  },
+  onCambiarVolumenMusica: (callback) => {
+    const listener = (_, delta) => callback(delta)
+    ipcRenderer.on('CAMBIAR_VOLUMEN_MUSICA', listener)
+    return () => ipcRenderer.removeListener('CAMBIAR_VOLUMEN_MUSICA', listener)
   },
   onMusicPause: (callback) => {
     const listener = () => callback()

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/audio_provider.dart';
-import '../screens/player_screen.dart';
 import '../screens/player_screen_remote.dart';
 
 class MiniPlayer extends StatelessWidget {
@@ -22,7 +21,7 @@ class MiniPlayer extends StatelessWidget {
               context,
               PageRouteBuilder(
                 pageBuilder: (context, animation, secondaryAnimation) => 
-                    provider.isLocalMode ? const PlayerScreen() : const PlayerScreenRemote(),
+                    const PlayerScreenRemote(),
                 transitionsBuilder: (context, animation, secondaryAnimation, child) {
                   const begin = Offset(0.0, 1.0);
                   const end = Offset.zero;
@@ -42,7 +41,7 @@ class MiniPlayer extends StatelessWidget {
               context,
               PageRouteBuilder(
                 pageBuilder: (context, animation, secondaryAnimation) => 
-                    provider.isLocalMode ? const PlayerScreen() : const PlayerScreenRemote(),
+                    const PlayerScreenRemote(),
                 transitionsBuilder: (context, animation, secondaryAnimation, child) {
                   const begin = Offset(0.0, 1.0);
                   const end = Offset.zero;

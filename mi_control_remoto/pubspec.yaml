@@ -44,19 +44,23 @@ dependencies:
   extension_google_sign_in_as_googleapis_auth: ^2.0.12
   http: ^1.6.0
   youtube_player_flutter: ^9.1.3
-  just_audio: ^0.10.5
-  just_audio_background: ^0.0.1-beta.17
+  # Motor de audio del modo local: reproductor oficial de YouTube en un WebView
+  # (ver docs/DECISION_MOTOR_AUDIO.md). Misma version que trae youtube_player_flutter.
+  flutter_inappwebview: ^6.1.5
   audio_service: ^0.18.17
   audio_session: ^0.1.25
   rxdart: ^0.28.0
   miniplayer: ^1.0.1
+  mobile_scanner: 6.0.0
+  video_player: ^2.10.1
+  # En dependencies (no dev): main() usa preserve()/remove() en tiempo de ejecución
+  flutter_native_splash: ^2.4.6
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^5.0.0
   flutter_launcher_icons: ^0.14.3
-  flutter_native_splash: ^2.4.6
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
@@ -71,6 +75,10 @@ flutter:
 
   assets:
     - assets/
+    # Splash animado (FEAT-05); se genera desde branding/splash con `npm run render`
+    - assets/splash/splash.mp4
+    # Portada: la misma imagen del splash nativo, dibujada por Flutter
+    - assets/splash/splash_logo.png
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images
@@ -102,16 +110,21 @@ flutter:
 flutter_launcher_icons:
   android: true
   ios: true
-  image_path: "assets/LogoSinTexto.PNG"
+  # Logo cuadrado (FEAT-05): el original no es cuadrado y salía recortado
+  image_path: "assets/splash/icono_app.png"
   adaptive_icon_background: "#0F0F1A"
-  adaptive_icon_foreground: "assets/LogoSinTexto.PNG"
+  adaptive_icon_foreground: "assets/splash/icono_frente.png"
 
 # Configuracion del splash screen
+# La imagen es igual al primer fotograma de assets/splash/splash.mp4 (logo al 52 %
+# de un cuadro de 1152 px, dentro del círculo de Android 12): así el paso del
+# splash nativo al animado no se nota. Si cambia, regenerar con
+# branding/splash/generar_assets.py y `dart run flutter_native_splash:create`.
 flutter_native_splash:
   color: "#0F0F1A"
-  image: "assets/LogoSinTexto.PNG"
+  image: "assets/splash/splash_logo.png"
   android: true
   ios: true
   android_12:
     color: "#0F0F1A"
-    image: "assets/LogoSinTexto.PNG"
+    image: "assets/splash/splash_logo.png"

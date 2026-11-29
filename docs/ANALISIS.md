@@ -193,6 +193,8 @@ Resumen de lo encontrado. Cada problema tiene su ID en [PENDIENTES.md](PENDIENTE
 
 ## 4. Diseño propuesto: reproducción en segundo plano (teléfono)
 
+> **Actualizado el 2026-11-28:** YouTube bloquea (403) la descarga directa del audio de muchos videoclips (BUG-39). El motor único será el **reproductor oficial de YouTube en un WebView persistente** controlado por `audio_service`, no `just_audio`. Ver [DECISION_MOTOR_AUDIO.md](DECISION_MOTOR_AUDIO.md). El resto de esta sección sigue valiendo.
+
 **Idea central:** un solo motor de audio. `AudioPlayerHandler` (audio_service + just_audio) **siempre** produce el sonido en modo local. El video de fondo pasa a ser solo decoración.
 
 ```mermaid

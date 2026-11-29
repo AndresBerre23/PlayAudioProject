@@ -6,6 +6,10 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 /// Puerto del servidor WebSocket de la app de PC (`mi-app-pc/src/main/index.js`).
 const int kPcDefaultPort = 47778;
 
+/// Versión del protocolo con la PC (MEJ-23). Debe coincidir con PROTOCOL_VERSION
+/// en mi-app-pc/src/main/index.js.
+const int kProtocolVersion = 2;
+
 class SocketService {
   WebSocketChannel? _channel;
   StreamSubscription? _subscription;
@@ -147,10 +151,17 @@ class SocketService {
     _send({'type': 'GET_CURRENT_STATE'});
   }
 
-  void requestPairing(String deviceName) {
+  /// [token]: el que dio la PC al confiar en este teléfono. [codigo]: el del QR
+  /// (un solo uso), para emparejar sin confirmación en la PC (FEAT-04).
+  void requestPairing(String deviceId, String deviceName,
+      {String? token, String? codigo}) {
     _send({
       'type': 'PAIR_REQUEST',
+      'protocolVersion': kProtocolVersion,
+      'deviceId': deviceId,
       'deviceName': deviceName,
+      if (token != null && token.isNotEmpty) 'token': token,
+      if (codigo != null && codigo.isNotEmpty) 'codigo': codigo,
     });
   }
 
@@ -173,6 +184,15 @@ class SocketService {
       'url': url,
     });
   }
+
+  /// Comandos explícitos de reproducción en la PC (MEJ-22).
+  void resumeRemote() => _send({'type': 'MUSIC_RESUME'});
+  void nextRemote() => _send({'type': 'MUSIC_NEXT'});
+  void previousRemote() => _send({'type': 'MUSIC_PREVIOUS'});
+
+  /// Pasa la música del teléfono a la PC (FEAT-01).
+  void transferSession(List<Map<String, dynamic>> tracks, double position) =>
+      _send({'type': 'TRANSFER_SESSION', 'tracks': tracks, 'position': position});
 
   void pauseMusic() {
     _send({

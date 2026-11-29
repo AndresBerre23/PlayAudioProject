@@ -1,11 +1,30 @@
 /* eslint-disable react/prop-types */
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import QRCode from 'qrcode'
 import './VentanaEstadoFlotante.css'
 
 /* Ventana flotante con el estado de conexion PC-movil */
 function VentanaEstadoFlotante({ ip, status, appStatus, onCargarConfianza, onDesconectar }) {
   const [visible, setVisible] = useState(false)
   const ocultarTimerRef = useRef(null)
+  const [emparejamiento, setEmparejamiento] = useState(null)
+  const [qr, setQr] = useState('')
+
+  /* QR de emparejamiento (FEAT-04): ip, puerto y codigo de un solo uso */
+  useEffect(() => {
+    const aplicar = async (datos) => {
+      if (!datos) return
+      setEmparejamiento(datos)
+      const enlace = `playaudio://emparejar?ip=${datos.ip}&puerto=${datos.puerto}&codigo=${datos.codigo}`
+      try {
+        setQr(await QRCode.toDataURL(enlace, { margin: 1, width: 180 }))
+      } catch {
+        setQr('')
+      }
+    }
+    window.electron?.getDatosEmparejamiento?.().then(aplicar)
+    return window.electron?.onDatosEmparejamiento?.(aplicar)
+  }, [])
 
   const mostrar = () => {
     if (ocultarTimerRef.current) clearTimeout(ocultarTimerRef.current)
@@ -61,8 +80,17 @@ function VentanaEstadoFlotante({ ip, status, appStatus, onCargarConfianza, onDes
           <p className="estado-hint">
             {estaConectado
               ? `${appStatus.connectedClients} dispositivo(s) conectado(s). Cola: ${appStatus.queueSize} canciones.`
-              : 'Escanea la IP en la app movil para conectar.'}
+              : 'Escanea el codigo QR con la app movil para conectar.'}
           </p>
+
+          {/* QR de emparejamiento */}
+          {qr && emparejamiento && (
+            <div className="estado-qr">
+              <img src={qr} alt="Codigo QR para emparejar el telefono" />
+              <span className="estado-qr-codigo">{emparejamiento.codigo}</span>
+              <span className="estado-qr-ayuda">Valido para un telefono</span>
+            </div>
+          )}
 
           {/* Botones de accion */}
           <div className="estado-acciones">

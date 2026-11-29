@@ -49,7 +49,7 @@ function Reproductor({ url, playing, volume, queue, onVideoIdChange, playbackSet
 
   const extraerVideoId = (urlParam) => {
     if (!urlParam) return null
-    const clean = urlParam.replace(/#t=\d+$/, '')
+    const clean = urlParam.replace(/#.*$/, '')
     const m = clean.match(/(?:youtube\.com\/(?:[^/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?/\s]{11})/)
     return m ? m[1] : null
   }
@@ -81,7 +81,7 @@ function Reproductor({ url, playing, volume, queue, onVideoIdChange, playbackSet
 
   const obtenerSiguienteEnCola = useCallback(() => {
     if (!queue || queue.length === 0) return null
-    const urlActual = url?.replace(/#t=\d+$/, '') || ''
+    const urlActual = url?.replace(/#.*$/, '') || ''
     const idx = queue.findIndex(t => t.url === urlActual)
     if (idx >= 0 && idx < queue.length - 1) return queue[idx + 1]
     return null
@@ -149,7 +149,7 @@ function Reproductor({ url, playing, volume, queue, onVideoIdChange, playbackSet
     crossfadeActivoRef.current = false
   }, [])
 
-  const crearYTPlayer = useCallback((containerEl, videoIdParam, volInicial, onReady, onStateChange, onError) => {
+  const crearYTPlayer = useCallback((containerEl, videoIdParam, volInicial, onReady, onStateChange, onError, inicio = 0) => {
     if (!window.YT || !window.YT.Player) return null
     const div = document.createElement('div')
     containerEl.innerHTML = ''
@@ -158,10 +158,12 @@ function Reproductor({ url, playing, volume, queue, onVideoIdChange, playbackSet
       height: '100%',
       width: '100%',
       videoId: videoIdParam,
-      playerVars: { playsinline: 1, autoplay: 1, controls: 0, showinfo: 0, origin: window.location.origin },
+      playerVars: { playsinline: 1, autoplay: 1, controls: 0, showinfo: 0, origin: window.location.origin, start: Math.floor(inicio) },
       events: {
         onReady: (e) => { e.target.setVolume(volInicial); e.target.playVideo(); if (onReady) onReady(e) },
-        onStateChange: (e) => { if (onStateChange) onStateChange(e) },
+        // Solo cuenta el reproductor activo: al terminar un crossfade, la pausa del
+        // reproductor viejo se atribuia al nuevo y se informaba "pausado" (BUG-41)
+        onStateChange: (e) => { if (e.target !== getPlayerActivo()) return; if (onStateChange) onStateChange(e) },
         onError: (e) => { if (onError) onError(e) }
       }
     })
@@ -261,19 +263,19 @@ function Reproductor({ url, playing, volume, queue, onVideoIdChange, playbackSet
     }
   }), [iniciarPolling, detenerPolling, onProgreso])
 
-  const cambiarVideoDirecto = useCallback((newId) => {
+  const cambiarVideoDirecto = useCallback((newId, inicio = 0) => {
     cancelarCrossfade()
     autoCrossfadeIniciadoRef.current = false
     videoIdActualRef.current = newId
     if (onVideoIdChange) onVideoIdChange(newId)
     const pActivo = getPlayerActivo()
     if (pActivo && pActivo.loadVideoById) {
-      try { pActivo.setVolume(volumenBaseRef.current); pActivo.loadVideoById(newId); iniciarPolling() } catch (_) {}
+      try { pActivo.setVolume(volumenBaseRef.current); pActivo.loadVideoById({ videoId: newId, startSeconds: inicio }); iniciarPolling() } catch (_) {}
     } else {
       const container = getContainerActivo()
       if (container) {
         const cbs = hacerCallbacksPlayer()
-        playerARef.current = crearYTPlayer(container, newId, volumenBaseRef.current || 100, cbs.onReady, cbs.onStateChange, cbs.onError)
+        playerARef.current = crearYTPlayer(container, newId, volumenBaseRef.current || 100, cbs.onReady, cbs.onStateChange, cbs.onError, inicio)
         playerActivoEsARef.current = true
       }
     }
@@ -362,7 +364,11 @@ function Reproductor({ url, playing, volume, queue, onVideoIdChange, playbackSet
       else if (pActivo && pActivo.playVideo) pActivo.playVideo()
       return
     }
-    if (mixModeRef.current && getPlayerActivo()) iniciarCrossfadeHacia(newId)
+    // Video nuevo con segundo de inicio (#t=, p. ej. al recibir la musica del
+    // telefono): cambio directo en ese segundo, sin crossfade (FEAT-01)
+    const inicioNuevo = parseInt(url?.match(/#t=(\d+)/)?.[1] || '0', 10)
+    if (inicioNuevo > 0) cambiarVideoDirecto(newId, inicioNuevo)
+    else if (mixModeRef.current && getPlayerActivo()) iniciarCrossfadeHacia(newId)
     else cambiarVideoDirecto(newId)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [url, apiReady])

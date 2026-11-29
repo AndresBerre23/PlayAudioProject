@@ -21,7 +21,7 @@ Desde la Fase 0, la PC **ignora cualquier comando que no sea `PAIR_REQUEST` mien
 
 | type | Campos | ¿Se maneja? | Notas |
 |---|---|---|---|
-| `PAIR_REQUEST` | `deviceName` | ⚠️ | Se envía **dos veces** por conexión con nombres distintos. La PC ignora el segundo si el socket ya está emparejado o ya tiene una solicitud pendiente. La confianza se sigue decidiendo por nombre (BUG-10). |
+| `PAIR_REQUEST` | `deviceId` (persistente), `deviceName` (modelo) | ✅ | Desde la Fase 2: uno por conexión; la PC confía por `deviceId`. Antes: | Se envía **dos veces** por conexión con nombres distintos. La PC ignora el segundo si el socket ya está emparejado o ya tiene una solicitud pendiente. La confianza se sigue decidiendo por nombre (BUG-10). |
 | `GET_CURRENT_STATE` | — | ✅ | La PC pide al renderer un `MUSIC_PROGRESS` inmediato. |
 | `GET_QUEUE_AND_SUGGESTIONS` | — | ✅ | Responde `QUEUE_AND_SUGGESTIONS_UPDATE` solo a ese cliente. |
 | `GET_QUEUE` | — | 🕸️ | Responde `RESTORE_QUEUE`. El teléfono ya no lo usa. |
@@ -41,8 +41,11 @@ Desde la Fase 0, la PC **ignora cualquier comando que no sea `PAIR_REQUEST` mien
 | `RELOAD_SUGGESTIONS` | — | ✅ | |
 | `SYNC_QUEUE` | `queue[]` | ⚠️ | Reemplaza la cola de la PC y no avisa a nadie. Solo lo envía `addPlaylistToQueue` en modo remoto (BUG-18). `duration` como `Duration` rompe el JSON (BUG-13). |
 | `SYNC_SUGGESTIONS` | `suggestions[]` | 🕸️ | La PC solo lo usa si no tiene sugeridas. |
-| `SYNC_SETTINGS` | `repeatMode` (`off`/`list`/`single`), `autoplay` | ⚠️ | La PC espera `none`/`all`/`single` (BUG-11). Se envía al conectar y pisa el valor de la PC (BUG-12). |
+| `SYNC_SETTINGS` | `repeatMode` (`none`/`all`/`single`), `autoplay` | ✅ | Fase 2: el teléfono ya envía `none`/`all` y la PC normaliza los valores viejos; ya no se envía al conectar. Antes: | La PC espera `none`/`all`/`single` (BUG-11). Se envía al conectar y pisa el valor de la PC (BUG-12). |
 | `SYNC_PLAYBACK_SETTINGS` | `audioQuality`, `skipSilence`, `mixMode`, `mixTransitionDuration`, `equalizerBands[10]` | ⚠️ | Se envía al conectar (BUG-12). EQ y calidad no tienen efecto (BUG-21). |
+| `MUSIC_NEXT` / `MUSIC_PREVIOUS` | — | ✅ | Fase 2 (MEJ-22): la PC decide la siguiente/anterior (cola, repetición, sugeridas). |
+| `MUSIC_RESUME` | — | ✅ | Fase 2: reanuda sin recargar (reemplaza a `MUSIC_PLAY` + `#t=`). |
+| `TRANSFER_SESSION` | `tracks[]` (desde la canción actual), `position` (segundos) | ✅ | Fase 3 (FEAT-01): el teléfono pasa su música a la PC. La PC reemplaza la cola y empieza la primera en `position`, sin crossfade (`MUSIC_PLAY` con `#t=` al renderer). El teléfono lo envía después de `PAIR_ACCEPTED` y deja de sonar. Para el sentido contrario no hay mensaje nuevo: el teléfono envía `MUSIC_PAUSE`, se desconecta y sigue en local desde la última posición de `MUSIC_PROGRESS`. |
 | `DISCONNECT_CLIENT` | — | ✅ | La PC cierra el socket. |
 
 ### 2.2 PC → teléfono
@@ -96,9 +99,19 @@ Expuesto en `window.electron` desde `src/preload/index.js`.
 
 **Main → renderer:** `SET_IP`, `PAIR_REQUEST_UI`, `CLIENT_CONNECTED`, `CLIENT_DISCONNECTED`, `MUSIC_PLAY`, `MUSIC_PLAY_WITH_CROSSFADE`, `MUSIC_PAUSE`, `MUSIC_STOP`, `SET_MUSIC_VOLUME`, `MUSIC_SEEK`, `APP_MINIMIZED`, `APP_RESTORED`, `APP_STATUS`, `REQUEST_PROGRESS`, `PLAYBACK_SETTINGS`.
 
+Fase 3 (FEAT-03), desde la bandeja y los atajos globales: `ALTERNAR_REPRODUCCION` (play/pausa) y `CAMBIAR_VOLUMEN_MUSICA` (delta, ±10). `MUSIC_PLAY` admite `#t=N` para empezar en el segundo N sin crossfade. `CLOSE_APP` ahora oculta la ventana en la bandeja; para salir se usa «Salir» en el menú de la bandeja.
+
 `PC_TOGGLE_PLAY` se eliminó en la Fase 0: el play/pausa de la PC se resuelve dentro del renderer (`App.jsx`) y el teléfono se entera por `MUSIC_PROGRESS`.
 
-## 4. Cambios propuestos al protocolo (MEJ-18, MEJ-22, MEJ-23)
+## 4. Protocolo 2 (Fase 2, 2026-11-29)
+
+- **Versión:** `PAIR_REQUEST` y `PAIR_ACCEPTED` llevan `protocolVersion: 2` (`kProtocolVersion` en `socket_service.dart`, `PROTOCOL_VERSION` en `index.js`). El teléfono avisa si la PC es más vieja; la PC acepta teléfonos viejos y lo registra.
+- **Identidad y QR:** `PAIR_REQUEST { deviceId, deviceName, token?, codigo? }`. Con el `codigo` del QR (`playaudio://emparejar?ip=…&puerto=…&codigo=…`, un solo uso) la PC acepta sin aviso. Al confiar en un teléfono (QR o «Confiar siempre») `PAIR_ACCEPTED` incluye un `token`; si el dispositivo guardado tiene token, se exige al reconectar.
+- **Estado único (PC → teléfono):** `STATE_SNAPSHOT { protocolVersion, rev, queue, currentIndex, suggestedTracks, autoplaySugeridas, playbackSettings }` reemplaza a `SYNC_QUEUE_FROM_PC`, `QUEUE_AND_SUGGESTIONS_UPDATE`, `SUGGESTIONS_UPDATE` y `SYNC_ALL_SETTINGS` (el teléfono los sigue aceptando por compatibilidad). `rev` crece en cada envío.
+- **Progreso:** `MUSIC_PROGRESS` añade `videoId`, `author` y `currentIndex`.
+- **Pendiente de MEJ-18:** que `isPlaying` y la posición también vivan en main (hoy los decide el renderer).
+
+## 4b. Propuesta original (referencia)
 
 - `PAIR_REQUEST` con `deviceId` (UUID generado una vez y guardado en el teléfono), `deviceName` legible y `protocolVersion`. La PC responde con un `token` que el teléfono guarda; las reconexiones se autentican con ese token.
 - Comandos explícitos: `MUSIC_RESUME`, `MUSIC_NEXT`, `MUSIC_PREVIOUS`, `PLAY_INDEX {index}`, `SET_REPEAT {mode: none|all|single}`, `SET_AUTOPLAY {value}`.

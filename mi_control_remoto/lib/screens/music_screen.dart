@@ -7,7 +7,6 @@ import '../models/track_info.dart';
 import 'playlist_detail_screen.dart';
 import 'music_screen_remote.dart';
 import 'home_screen.dart';
-import '../widgets/mini_player.dart';
 import 'dart:async';
 
 class MusicScreen extends StatefulWidget {
@@ -573,10 +572,7 @@ class _MusicScreenState extends State<MusicScreen> {
                 ),
             ],
           ),
-          const Align(
-            alignment: Alignment.bottomCenter,
-            child: MiniPlayer(),
-          ),
+          // En modo local el único reproductor es el GlobalPlayer (main.dart)
         ],
       ),
     );

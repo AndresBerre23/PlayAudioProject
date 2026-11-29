@@ -5,6 +5,7 @@ import 'package:mi_control_remoto/providers/audio_provider.dart';
 import 'dart:ui';
 import 'package:mi_control_remoto/services/discovery_service.dart';
 import 'package:mi_control_remoto/widgets/equalizer_loading.dart';
+import 'package:mi_control_remoto/screens/escanear_qr_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -334,7 +335,34 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
             ),
           ),
 
-          const SizedBox(height: 20),
+          const SizedBox(height: 12),
+
+          // Emparejar escaneando el QR de la PC (FEAT-04)
+          _ScaleButton(
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const EscanearQrScreen()),
+            ),
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              decoration: BoxDecoration(
+                border: Border.all(color: const Color(0xFF00C6FF)),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: const Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.qr_code_scanner, color: Color(0xFF00C6FF)),
+                  SizedBox(width: 8),
+                  Text(
+                    'ESCANEAR QR DE LA PC',
+                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, letterSpacing: 1),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 12),
           
           Center(
             child: TextButton(

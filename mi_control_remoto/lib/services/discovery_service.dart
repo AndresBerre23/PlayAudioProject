@@ -35,7 +35,9 @@ class DiscoveryService {
                 print('Discovery: Found device ${data['hostname']} at ${data['ip']}');
                 _deviceStreamController.add(Device(
                   hostname: data['hostname'],
-                  ip: data['ip'],
+                  // La IP de origen del paquete: la que anuncia la PC puede ser
+                  // la de una VPN, Hyper-V o WSL (BUG-29)
+                  ip: datagram.address.address,
                   port: data['port']
                 ));
               }

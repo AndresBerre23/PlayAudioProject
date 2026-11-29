@@ -21,6 +21,7 @@
     "@electron-toolkit/preload": "^3.0.2",
     "@electron-toolkit/utils": "^4.0.0",
     "loudness": "^0.4.2",
+    "qrcode": "^1.5.4",
     "react-player": "^3.4.0",
     "ws": "^8.19.0"
   },

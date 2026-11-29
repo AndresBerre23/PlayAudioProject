@@ -105,46 +105,14 @@ class _PlayerScreenRemoteState extends State<PlayerScreenRemote> with WidgetsBin
     await prefs.setBool('videoFondoActivo', valor);
   }
 
-  void _handlePlayPause(AudioProvider provider) {
-    if (provider.isLocalMode && _ytController != null) {
-      final state = _ytController!.value.playerState;
-      if (state == PlayerState.playing) {
-        _ytController!.pause();
-        provider.setPlayingState(false);
-      } else {
-        _ytController!.play();
-        provider.setPlayingState(true);
-      }
-    } else {
-      provider.togglePlayPause();
-    }
-  }
+  // Pantalla del modo remoto: los controles van a la PC a través del provider.
+  void _handlePlayPause(AudioProvider provider) => provider.togglePlayPause();
 
-  void _handlePrevious(AudioProvider provider) {
-    if (provider.isLocalMode && _ytController != null) {
-      // En modo local, reiniciar la canción actual
-      _ytController!.seekTo(const Duration(seconds: 0));
-      provider.seekTo(0);
-    } else {
-      provider.previousTrack();
-    }
-  }
+  void _handlePrevious(AudioProvider provider) => provider.previousTrack();
 
-  void _handleNext(AudioProvider provider) {
-    if (provider.isLocalMode) {
-      provider.nextTrack();
-      // El provider.nextTrack() llamará a playTrack que cargará el nuevo video
-    } else {
-      provider.nextTrack();
-    }
-  }
+  void _handleNext(AudioProvider provider) => provider.nextTrack();
 
-  void _handleSeek(AudioProvider provider, double val) {
-    if (provider.isLocalMode && _ytController != null) {
-      _ytController!.seekTo(Duration(seconds: val.round()));
-    }
-    provider.seekTo(val);
-  }
+  void _handleSeek(AudioProvider provider, double val) => provider.seekTo(val);
 
   void _cargarVideoFondo(String videoId) {
     if (_videoIdActual == videoId) return;
@@ -177,17 +145,6 @@ class _PlayerScreenRemoteState extends State<PlayerScreenRemote> with WidgetsBin
       _ytController!.addListener(() {
          if (_ytController == null) return;
       
-         // Reportar progreso al provider cada frame cuando es_ModoLocal
-         if (esModoLocal && _ytController!.value.isReady) {
-            final duracion = _ytController!.metadata.duration.inSeconds.toDouble();
-            final posicion = _ytController!.value.position.inSeconds.toDouble();
-            
-            // Si el video todavía no tiene duración válida o no se ha cargado metadata (A veces muestra 0)
-            if (duracion > 0) {
-               audioProvider.actualizarProgresoDesdeLocal(posicion, duracion);
-            }
-         }
-         
          if (_ytController!.value.isReady && esModoLocal) {
             final nuevoVol = audioProvider.volume.toInt();
             // Solo llamar setVolume si cambio para no saturar el listener
@@ -205,11 +162,6 @@ class _PlayerScreenRemoteState extends State<PlayerScreenRemote> with WidgetsBin
                 _isVideoReady = true;
               });
             }
-         }
-         
-         // Detectar Fin de canción
-         if (esModoLocal && _ytController!.value.playerState == PlayerState.ended) {
-           audioProvider.nextTrack();
          }
       });
       setState(() {});
@@ -487,6 +439,16 @@ class _PlayerScreenRemoteState extends State<PlayerScreenRemote> with WidgetsBin
                         context,
                         MaterialPageRoute(builder: (_) => const PlayerSettingsScreenRemote()),
                       ),
+                      // Traer la música de la PC al teléfono (FEAT-01)
+                      iconoTransferir: Icons.smartphone,
+                      onTransferir: () {
+                        final error = provider.traerSesionDelPc();
+                        if (error != null) {
+                          _mostrarFeedback(error, icono: Icons.smartphone);
+                        } else {
+                          Navigator.of(context).pop();
+                        }
+                      },
                       onMostrarFeedback: _mostrarFeedback,
                     ),
                     Expanded(
